@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import tempfile
+import tomllib
 from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
@@ -15,7 +16,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 async def check(source):
-    executable = shutil.which("uvx")
+    example = json.loads((ROOT / "examples/mcp-client.json").read_text())["mcpServers"]["gzctf"]
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    assert example["command"] == "uvx" and example["args"] == [project["name"]]
+    assert "GZCTF_ENV_FILE" in example["env"]
+    executable = shutil.which(example["command"])
     if not executable:
         raise RuntimeError("Install uv before running the uvx acceptance check")
     with tempfile.TemporaryDirectory(prefix="gzctf-uvx-") as temporary:
@@ -29,21 +34,10 @@ async def check(source):
             if not key.startswith(("GZCTF_", "CONDA_"))
             and key not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV")
         }
+        env["GZCTF_ENV_FILE"] = str(config)
         parameters = StdioServerParameters(
             command=executable,
-            args=[
-                "--python",
-                "3.12",
-                "--refresh-package",
-                "gzctf-mcp",
-                "--from",
-                str(source),
-                "gzctf-mcp",
-                "--transport",
-                "stdio",
-                "--env-file",
-                str(config),
-            ],
+            args=["--python", "3.12", "--from", str(source), *example["args"]],
             cwd=str(workspace),
             env=env,
         )
@@ -57,6 +51,7 @@ async def check(source):
             result = await session.call_tool("connection_info", {})
             assert not result.isError
             info = result.structuredContent
+            assert info["mcpVersion"] == project["version"]
             assert info["baseUrl"] == "https://ctf.invalid"
             assert info["workspace"] == str(workspace.resolve())
             assert not info["adminConfigured"] and not info["playerConfigured"]
@@ -74,6 +69,7 @@ async def check(source):
                 "initialize",
                 "tools/list",
                 "connection_info",
+                "package_version",
                 "explicit_env_file",
                 "workspace_outside_source",
                 "missing_auth_isError",

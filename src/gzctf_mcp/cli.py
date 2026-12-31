@@ -9,7 +9,7 @@ from . import __version__
 
 def main():
     parser = argparse.ArgumentParser(description="GZCTF MCP server (stdio)")
-    parser.add_argument("--version", action="version", version=f"gzctf-mcp {__version__}")
+    parser.add_argument("--version", action="version", version=f"gzctf-mcp-nax {__version__}")
     parser.add_argument(
         "--transport", choices=["stdio"], default="stdio", help="MCP transport (default: stdio)"
     )

@@ -3,23 +3,42 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "gzctf-mcp"
+name = "gzctf-mcp-nax"
 version = "0.3.2"
-description = "Source-aligned MCP tools for GZCTF organizers and players"
+description = "Unofficial Model Context Protocol (MCP) server for GZCTF organizers and players"
 readme = "README.md"
 requires-python = ">=3.12"
+authors = [{name = "Nacocx"}]
+keywords = ["gzctf", "mcp", "model-context-protocol", "ctf", "stdio"]
+classifiers = [
+    "Environment :: Console",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/WebSocketReflectorX-MIT.txt"]
 dependencies = ["mcp>=1.26,<2", "httpx>=0.28,<1", "pydantic>=2.11,<3", "python-dotenv>=1,<2", "cryptography>=44,<51"]
+
+[project.urls]
+Homepage = "https://github.com/Nacocx/GZCTF_MCP"
+Repository = "https://github.com/Nacocx/GZCTF_MCP.git"
+Documentation = "https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/uvx-stdio.md"
+Issues = "https://github.com/Nacocx/GZCTF_MCP/issues"
+Changelog = "https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "pytest-asyncio>=1,<2", "ruff>=0.12"]
 
 [project.scripts]
+gzctf-mcp-nax = "gzctf_mcp.cli:main"
 gzctf-mcp = "gzctf_mcp.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["gzctf_mcp", "gzctf_mcp.*"]
+namespaces = false
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

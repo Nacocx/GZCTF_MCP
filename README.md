@@ -10,39 +10,59 @@
 
 ## 快速开始
 
-### 1. 准备配置文件
+### 1. 用 uvx 启动
+
+安装 [uv](https://docs.astral.sh/uv/getting-started/installation/) 后，使用 [PyPI 发行包](https://pypi.org/project/gzctf-mcp-nax/) 启动。uvx 会在隔离环境中安装依赖，项目要求 Python ≥ 3.12。
+
+```bash
+uvx gzctf-mcp-nax --version
+uvx gzctf-mcp-nax
+```
+
+服务默认在 stdio 上等待 MCP 客户端连接。首次发布前或调试本地修改时，在仓库根目录运行 `uvx --from . gzctf-mcp-nax`。
+
+### 2. 配置站点
+
+将 [配置模板](https://github.com/Nacocx/GZCTF_MCP/blob/main/.env.example) 另存为 `gzctf.env`。把 `GZCTF_WORKSPACE` 改成已有目录的绝对路径，按角色填写本地凭据。最小配置示例如下。
+
+```dotenv
+GZCTF_BASE_URL=http://localhost:8080
+GZCTF_WORKSPACE=/absolute/path/to/workspace
+```
+
+### 3. 接入 MCP 客户端
+
+把下方的配置文件路径换成本机绝对路径。桌面客户端找不到 `uvx` 时，可用 `command -v uvx` 查到的路径替换 `command`。
+
+```json
+{
+  "mcpServers": {
+    "gzctf": {
+      "command": "uvx",
+      "args": ["gzctf-mcp-nax"],
+      "env": {
+        "GZCTF_ENV_FILE": "/absolute/path/to/gzctf.env"
+      }
+    }
+  }
+}
+```
+
+接入后可先调用 `connection_info` 查看非敏感配置，再调用 `check_session(role="admin")` 或 `check_session(role="player")` 验证远端身份。可下载 [MCP 客户端配置](https://github.com/Nacocx/GZCTF_MCP/blob/main/examples/mcp-client.json)。
+
+### 本地开发
+
+在仓库根目录运行以下命令。复制模板后，先填写 `.env` 中的站点、工作区和凭据。
 
 ```bash
 cp .env.example .env
 chmod 600 .env
-```
-
-在 `.env` 中配置站点地址、工作区目录和凭据（见 [配置说明](#配置说明)）。
-
-### 2. 启动并接入 MCP 客户端
-
-#### 方式 A：uvx（推荐）
-
-需已安装 [uv](https://docs.astral.sh/uv/guides/tools/)（首次运行会自动解析依赖并按需下载 Python ≥ 3.12）。因尚未发布至 PyPI，当前需用 `--from` 指定本地源码目录或 `.whl`：
-
-```bash
-uvx --python 3.12 --from /path/to/GZCTF_MCP gzctf-mcp \
-  --transport stdio --env-file /path/to/GZCTF_MCP/.env
-```
-
-MCP 客户端可参考 [examples/mcp-client.json](examples/mcp-client.json)，将其中的路径替换为本机绝对路径（桌面客户端 `PATH` 不完整时，可使用 `command -v uvx` 查得的绝对路径）。
-
-#### 方式 B：conda 本地开发
-
-```bash
 conda env create --prefix ./.conda --file environment.yml
 conda activate ./.conda
-GZCTF_ENV_FILE="$PWD/.env" gzctf-mcp
+GZCTF_ENV_FILE="$PWD/.env" gzctf-mcp-nax
 ```
 
-对应的客户端配置见 [examples/mcp-client-conda.json](examples/mcp-client-conda.json)。服务默认通过 stdio 通信，启动后无交互菜单、不开启 HTTP 服务属正常现象。
-
-接入后可先调用 `connection_info` 查看非敏感配置，再调用 `check_session(role="admin")` 或 `check_session(role="player")` 验证远端身份。
+保留旧命令 `gzctf-mcp` 和 `python -m gzctf_mcp`，对应的 [conda 客户端配置](https://github.com/Nacocx/GZCTF_MCP/blob/main/examples/mcp-client-conda.json) 可直接修改使用。
 
 ## 配置说明
 
@@ -68,7 +88,7 @@ GZCTF_ENV_FILE="$PWD/.env" gzctf-mcp
 
 ### 自动上题与批量部署
 
-提供可直接预演的 [静态附件示例](examples/static-attachment.json)、[动态容器示例](examples/dynamic-container.json) 与 [批量计划示例](examples/batch/plan.json)（使用前需替换占位 Flag、容器镜像与附件；路径相对 `GZCTF_WORKSPACE`）。
+提供可直接预演的 [静态附件示例](https://github.com/Nacocx/GZCTF_MCP/blob/main/examples/static-attachment.json)、[动态容器示例](https://github.com/Nacocx/GZCTF_MCP/blob/main/examples/dynamic-container.json) 与 [批量计划示例](https://github.com/Nacocx/GZCTF_MCP/blob/main/examples/batch/plan.json)。使用前需替换占位 Flag、容器镜像与附件，路径相对 `GZCTF_WORKSPACE`。
 
 1. 先用 `dry_run: true` 调用 `admin_deploy_manifest_file`（或 `admin_deploy_challenge`）做本地校验与预演：
    ```json
@@ -99,13 +119,13 @@ python scripts/install_wsrx.py
 
 ## 接入 DeepSeek Harness（dsh 插件）
 
-仓库根目录的 [dsh-plugin](dsh-plugin/) 是一个 dsh bundle：通过 `@deepseek-ai/dsh-mcp-client` 以 stdio 拉起本服务，把全部工具注册为 `mcp__gzctf__*`。
+从 GitHub 仓库获取 [dsh-plugin](https://github.com/Nacocx/GZCTF_MCP/tree/main/dsh-plugin)。它通过 `@deepseek-ai/dsh-mcp-client` 以 stdio 拉起本服务，把全部工具注册为 `mcp__gzctf__*`。
 
-1. 确认 `.env` 已配置，且某个 Python 环境能 `import gzctf_mcp, mcp`（见 [插件说明](docs/dsh-plugin.md)）。
+1. 确认 `.env` 已配置，且某个 Python 环境能 `import gzctf_mcp, mcp`（见 [插件说明](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/dsh-plugin.md)）。
 2. 在 dsh 的「插件」页点 **Add plugin**，粘贴 `dsh-plugin/` 的绝对路径（内置能力等价于把该目录安装为 bundle）。
 3. 安装后调用 `mcp__gzctf__connection_info`，再调用 `mcp__gzctf__check_session` 验证身份；工具通常直接出现在当前会话，未出现时新开会话。
 
-bundle 以 `link:` 指向本仓库，**移动仓库后需按新路径重新安装**。仓库不在 `/Users/nax/Code/GZCTF_MCP` 时，安装前修改 `dsh-plugin/cordis.patch.yml` 的默认路径，或在启动 dsh 前设置 `GZCTF_MCP_HOME=<仓库根目录>`（GUI 启动的 dsh 可能不继承 shell 导出的变量）。
+bundle 以 `link:` 指向本仓库，**移动仓库后需按新路径重新安装**。安装前修改 `dsh-plugin/cordis.patch.yml` 的默认路径，或在启动 dsh 前设置 `GZCTF_MCP_HOME=<仓库根目录>`（GUI 启动的 dsh 可能不继承 shell 导出的变量）。
 
 ## 测试与文档
 
@@ -114,15 +134,14 @@ python -m pytest -q
 ruff check src tests
 ```
 
-详细文档索引：
-- [完整工具清单（73 个）](docs/tools-v0.3.md)
-- [详细使用说明](docs/gap-remediation-usage.md)（加密认证、分组权限、动态附件、批量对账与错误码）
-- [uvx / stdio 分发与接入说明](docs/uvx-stdio.md)
-- [DeepSeek Harness 插件接入](docs/dsh-plugin.md)（bundle 结构、启动链路与故障排查）
-- [更新日志](docs/CHANGELOG.md)
-- [本地 Docker 真实验收](docs/docker-mcp-20261117.md)（另见 [wsrx 验收](docs/wsrx-acceptance.md)、[API 修复说明](docs/api-fixes-20261117.md)）
+- [完整工具清单（73 个）](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/tools-v0.3.md)
+- [详细使用说明](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/gap-remediation-usage.md)（加密认证、分组权限、动态附件、批量对账与错误码）
+- [uvx / stdio 分发与接入说明](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/uvx-stdio.md)
+- [DeepSeek Harness 插件接入](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/dsh-plugin.md)（bundle 结构、启动链路与故障排查）
+- [更新日志](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/CHANGELOG.md)
+- [本地 Docker 兼容验收](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/compat-1.10.md)（另见 [wsrx 验收](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/wsrx-acceptance.md)、[API 修复说明](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/api-fixes-20261117.md)）
 
 ## 许可证与声明
 
-- 本项目原创适配代码采用 [MIT License](LICENSE)（Copyright (c) 2026 Nacocx），为非官方 GZCTF MCP 客户端，不表示获得 GZCTF 官方背书。
-- 容器代理调用独立的 [WebSocketReflectorX](https://github.com/XDSEC/WebSocketReflectorX)（MIT）；完整第三方许可与接口参考来源见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)、[WebSocketReflectorX-MIT.txt](licenses/WebSocketReflectorX-MIT.txt) 及 [源码来源核对](docs/source-origin-review.md)。
+- 本项目原创适配代码采用 [MIT License](https://github.com/Nacocx/GZCTF_MCP/blob/main/LICENSE)（Copyright (c) 2026 Nacocx），为非官方 GZCTF MCP 客户端，不表示获得 GZCTF 官方背书。
+- 容器代理调用独立的 [WebSocketReflectorX](https://github.com/XDSEC/WebSocketReflectorX)（MIT）。完整第三方许可与接口参考来源见 [THIRD_PARTY_NOTICES.md](https://github.com/Nacocx/GZCTF_MCP/blob/main/THIRD_PARTY_NOTICES.md)、[WebSocketReflectorX-MIT.txt](https://github.com/Nacocx/GZCTF_MCP/blob/main/licenses/WebSocketReflectorX-MIT.txt) 及 [源码来源核对](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/source-origin-review.md)。

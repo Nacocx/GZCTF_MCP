@@ -1,18 +1,10 @@
 {
   "mcpServers": {
     "gzctf": {
-      "command": "/opt/homebrew/bin/uvx",
-      "args": [
-        "--python",
-        "3.12",
-        "--from",
-        "/Users/nax/Code/GZCTF_MCP",
-        "gzctf-mcp",
-        "--transport",
-        "stdio"
-      ],
+      "command": "uvx",
+      "args": ["gzctf-mcp-nax"],
       "env": {
-        "GZCTF_ENV_FILE": "/Users/nax/Code/GZCTF_MCP/.env"
+        "GZCTF_ENV_FILE": "/absolute/path/to/gzctf.env"
       }
     }
   }

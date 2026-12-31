@@ -2,6 +2,9 @@
 
 ## 0.3.2 — 2026-12-31
 
+- 准备以 `gzctf-mcp-nax` 在 PyPI 首发，补全发行元数据、README 和客户端示例。保留 `gzctf-mcp` 入口和 `gzctf_mcp` 导入名。源码包精简为 Python 包、构建文件、README 和许可文件，dsh 插件、开发工具和验收资料从仓库获取。
+- 新增 [发布工作流](../.github/workflows/publish.yml) 和 [维护者指南](pypi.md)。正式 Release 依次核对版本和文件清单，验证两个产物的 stdio 行为，再通过 Trusted Publishing 上传。见 [分发规格](pypi-spec.md)。
+- 本地 wheel 与源码包均通过 Twine 严格检查和 uvx 握手。临时索引按包名运行客户端示例，发现 73 个工具，并验证 `connection_info`。错误标签被拦截，CLI 和 stdio 的 3 项回归通过。
 - 修复审核只修改状态时原分组丢失的问题。通过比赛 ID 或本会话的参与记录定位原组，提交后核对状态和分组。比赛存在分组但无可报名分组时允许不选组。
 - 新增旧版名称分组、缺失报名检查接口和 `containerExposePort` 适配。公开查询支持自动选择会话或指定匿名，管理员比赛分页上限提高到 100。连接信息分开报告 MCP 版本和可选的部署信息。
 - `admin_upload_file` 保留单文件参数，增加多文件和统一文件名。逐个核对上传结果后登记引用。更新 [工具清单](tools-v0.3.md) 和 [使用说明](gap-remediation-usage.md)。

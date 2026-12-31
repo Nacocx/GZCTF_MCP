@@ -1,12 +1,3 @@
-include LICENSE README.md THIRD_PARTY_NOTICES.md environment.yml .env.example
-recursive-include licenses *.txt
-recursive-include docs *.md *.json
-recursive-include dsh-plugin *.json *.yml *.sh *.svg *.md
-recursive-include scripts *.py
-recursive-include tests *.py
-recursive-include examples *.json *.txt
-recursive-include deploy *.yaml *.py Dockerfile.*
-prune GZCTF
-prune .tools
-prune .local-test
-exclude .env
+include LICENSE README.md THIRD_PARTY_NOTICES.md licenses/WebSocketReflectorX-MIT.txt
+prune tests
+global-exclude .env .env.* .DS_Store *.py[cod]

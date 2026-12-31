@@ -1,10 +1,10 @@
 {
   "mcpServers": {
     "gzctf": {
-      "command": "/Users/nax/Code/GZCTF_MCP/.conda/bin/python",
+      "command": "/absolute/path/to/GZCTF_MCP/.conda/bin/python",
       "args": ["-m", "gzctf_mcp"],
       "env": {
-        "GZCTF_ENV_FILE": "/Users/nax/Code/GZCTF_MCP/.env"
+        "GZCTF_ENV_FILE": "/absolute/path/to/GZCTF_MCP/.env"
       }
     }
   }
