@@ -161,12 +161,12 @@ async def run():
         game_id = team_id = None
         try:
             async with connected() as (session, call):
-                assert len((await session.list_tools()).tools) == 73
+                assert len((await session.list_tools()).tools) == 77
                 assert (await call("auth_requirements"))["config"]["apiPublicKey"]
                 for role in ("admin", "player"):
                     await call("auth_login", role=role)
                     await call("check_session", role=role)
-                passed("stdio_73_tools_encrypted_login")
+                passed("stdio_77_tools_encrypted_login")
                 now = datetime.now(UTC)
                 game = (
                     await call(

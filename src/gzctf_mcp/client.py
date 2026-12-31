@@ -62,6 +62,34 @@ class Client:
         self.game_locks = defaultdict(asyncio.Lock)
         self.attachment_locks = defaultdict(asyncio.Lock)
         self.upload_references = Counter()
+        self.participation_games = {}
+
+    def configured(self, role):
+        return bool(
+            role in self.authenticated
+            or getattr(self.settings, f"{role}_cookie")
+            or getattr(self.settings, f"{role}_username")
+        )
+
+    async def verify_session(self, role):
+        profile = await self.request(role, "GET", "/api/account/Profile")
+        if not isinstance(profile, dict) or not profile:
+            raise GZCTFError("Expected a GZCTF account profile")
+        if role == "admin":
+            await self.request(role, "GET", "/api/edit/Games", params={"count": 1, "skip": 0})
+        return profile
+
+    def replace_session(self, role, verified):
+        self.sessions[role], verified.sessions[role] = verified.sessions[role], self.sessions[role]
+        self.authenticated.add(role)
+        for suffix in ("cookie", "username", "password"):
+            setattr(self.settings, f"{role}_{suffix}", "")
+        self.clear_identity_state(role)
+
+    def clear_identity_state(self, role):
+        if role == "admin":
+            self.participation_games.clear()
+            self.upload_references.clear()
 
     def take_upload_reference(self, digest):
         """Consume once, before binding; an uncertain write never releases its reference."""
@@ -93,7 +121,7 @@ class Client:
         try:
             async with session.stream(method, path, **kwargs) as response:
                 self.refresh_cookie(role, response)
-                self.check_response(response)
+                self.check_response(response, role=role)
                 yield response
         except httpx.RequestError:
             raise GZCTFError(
@@ -108,7 +136,9 @@ class Client:
     def session(self, role):
         cookie = getattr(self.settings, f"{role}_cookie")
         if not cookie and role not in self.authenticated:
-            raise GZCTFError(f"Configure GZCTF_{role.upper()}_COOKIE for this operation")
+            raise GZCTFError(
+                f"Use site_connect with role={role} or configure GZCTF_{role.upper()}_COOKIE"
+            )
         return self.sessions[role]
 
     async def ensure_auth(self, role):
@@ -163,7 +193,7 @@ class Client:
         username = getattr(self.settings, f"{role}_username")
         password = getattr(self.settings, f"{role}_password")
         if not username or not password:
-            raise GZCTFError("Configure environment username/password for this role")
+            raise GZCTFError("Use site_connect or configure environment credentials for this role")
         captcha = await self.request("public", "GET", "/api/captcha")
         if captcha.get("type", "None") != "None" and not challenge:
             raise GZCTFError(
@@ -178,7 +208,7 @@ class Client:
             )
         except httpx.RequestError:
             raise GZCTFError("Login response uncertain; inspect session before retrying") from None
-        self.check_response(response)
+        self.check_response(response, role=role)
         if not session.cookies.get("GZCTF_Token"):
             raise GZCTFError("Login did not return a session Cookie")
         session.headers.pop("Cookie", None)
@@ -191,6 +221,7 @@ class Client:
         self.sessions[role].headers.pop("Cookie", None)
         self.authenticated.discard(role)
         setattr(self.settings, f"{role}_cookie", "")
+        self.clear_identity_state(role)
         return {"role": role, "authenticated": False}
 
     def local_file(self, path: str) -> Path:
@@ -201,7 +232,7 @@ class Client:
             raise GZCTFError("File is empty or exceeds GZCTF_MAX_FILE_BYTES")
         return candidate
 
-    def check_response(self, response, sensitive=()):
+    def check_response(self, response, sensitive=(), *, role=None):
         code = response.status_code
         if code >= 300:
             hints = {
@@ -221,7 +252,11 @@ class Client:
                 "automaticRetry": False,
             }
             if code == 401:
-                details["nextTool"] = "auth_login"
+                details["nextTool"] = (
+                    "auth_login"
+                    if getattr(self.settings, f"{role}_username", "")
+                    else "site_connect"
+                )
             elif code == 403:
                 details["nextTool"] = "check_session"
             try:
@@ -230,14 +265,18 @@ class Client:
                 body = {}
             # Never echo arbitrary upstream text or reflected request secrets.
             if isinstance(body, dict):
+                request_cookie = response.request.headers.get("cookie", "")
+                cookie_values = [part.partition("=")[2] for part in request_cookie.split(";")]
                 status = body.get("status")
-                if isinstance(status, (int, str)) and re.fullmatch(
-                    r"[A-Za-z0-9_.-]{1,64}", str(status)
+                if (
+                    isinstance(status, (int, str))
+                    and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", str(status))
+                    and not any(value and value in str(status) for value in cookie_values)
                 ):
                     details["businessStatus"] = status
                 title = body.get("title")
                 if isinstance(title, str):
-                    secrets = list(sensitive) + [
+                    secrets = [request_cookie, *cookie_values, *sensitive] + [
                         getattr(self.settings, f"{r}_{k}")
                         for r in self.sessions
                         for k in ("cookie", "password", "username")
@@ -281,7 +320,7 @@ class Client:
                 "inspect remote state before retrying."
             ) from None
         self.refresh_cookie(role, response)
-        self.check_response(response, _sensitive)
+        self.check_response(response, _sensitive, role=role)
         if not response.content:
             return None
         try:

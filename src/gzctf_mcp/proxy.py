@@ -161,7 +161,9 @@ class ProxyManager:
     async def platform_config(self, role):
         return await self.api.request(role, "GET", "/api/config")
 
-    async def open(self, game_id: int, challenge_id: int, role: str, local_port: int):
+    async def open(
+        self, game_id: int, challenge_id: int, role: str, local_port: int, *, reserved=0
+    ):
         # Validate even when called outside MCP's argument parser.
         if role not in ("admin", "player") or not 0 <= local_port <= 65535:
             raise GZCTFError("Invalid role or local port")
@@ -225,7 +227,7 @@ class ProxyManager:
                             "expiresAt": expires,
                         }
                     await self._close(identifier)
-            if len(self.tunnels) >= self.settings.max_tunnels:
+            if len(self.tunnels) + reserved >= self.settings.max_tunnels:
                 raise GZCTFError("GZCTF_MAX_TUNNELS reached; close an existing proxy first")
             executable = self.binary()
             version = await self.version(executable)
@@ -294,6 +296,12 @@ class ProxyManager:
             if identifier not in self.tunnels:
                 raise GZCTFError("Proxy ID is not managed by this MCP process")
             return await self._close(identifier)
+
+    async def close_role(self, role):
+        async with self.lock:
+            for identifier, tunnel in list(self.tunnels.items()):
+                if tunnel.role == role:
+                    await self._close(identifier)
 
     async def close_for(self, game_id, challenge_id, role=None):
         async with self.lock:

@@ -22,7 +22,7 @@ async def test_real_stdio_handshake_and_tools(tmp_path):
         initialized = await session.initialize()
         assert initialized.serverInfo.name == "GZCTF MCP"
         tools = (await session.list_tools()).tools
-        assert len(tools) == 73
+        assert len(tools) == 77
         assert all(tool.annotations for tool in tools)
         result = await session.call_tool("connection_info", {})
         assert not result.isError

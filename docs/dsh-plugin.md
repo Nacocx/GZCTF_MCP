@@ -3,7 +3,7 @@
 服务版本 0.3.1，bundle 1.0.0，2026-11-19。插件目录：[dsh-plugin](../dsh-plugin/)，说明见 [dsh-plugin/README.md](../dsh-plugin/README.md)。
 
 本仓库的 MCP 服务保持独立进程（Python / stdio），dsh 侧只增加一个 bundle：它插入一条
-`@deepseek-ai/dsh-mcp-client` 配置行，由 dsh 拉起 `dsh-plugin/bin/launch.sh`，并把 73 个工具注册为
+`@deepseek-ai/dsh-mcp-client` 配置行，由 dsh 拉起 `dsh-plugin/bin/launch.sh`，并把 77 个工具注册为
 `mcp__gzctf__<tool>`。因此不需要把任何工具逻辑改写成 JS，Python 侧升级后重载插件或重启 dsh 即可生效。
 
 ## 结构
@@ -12,7 +12,7 @@
 dsh-plugin/
 ├── package.json        # bundle 清单：dsh.bundle.patch、locale 与 icon 导出
 ├── cordis.patch.yml    # 插入 mcp-client 行（serverName: gzctf、stdio、启动 launcher）
-├── bin/launch.sh       # 定位仓库、校验 .env、挑选 Python，启动 MCP 服务
+├── bin/launch.sh       # 定位仓库、加载可选的 .env、挑选 Python，启动 MCP 服务
 ├── locale/{en,zh}.json # bundle 卡片的标题 / 说明 / 详情文档路径
 ├── docs/               # DETAIL.md、DETAIL.zh.md 与同一张配图 preview.svg
 └── icon.svg            # 36×36 原创图标（旗标）
@@ -27,7 +27,7 @@ bundle 卡片的标题与图标来自本目录；卡片下的插件行由上游 
    - 仓库自带的 conda 环境：`conda env create --prefix ./.conda --file environment.yml`，再 `pip install -e .`；
    - 全局 `pip install -e .`；
    - 安装 `uv`（首次启动由 `uvx` 解析依赖）。
-2. 准备 `.env`：`cp .env.example .env && chmod 600 .env`，填写 `GZCTF_BASE_URL` 与 Cookie。
+2. 用 `mcp__gzctf__site_connect` 连接站点，或预先在仓库的 `.env` 中配置默认站点。
 3. 安装 bundle：dsh「插件」页 → **Add plugin** → 粘贴 `dsh-plugin/` 的**绝对路径**；用内置能力时等价于
    `plugin_manager` 的 `install_bundle` + 该目录绝对路径。
 4. 验证：调用 `mcp__gzctf__connection_info`（非敏感配置），再调用
@@ -42,7 +42,7 @@ bundle 卡片的标题与图标来自本目录；卡片下的插件行由上游 
 ```text
 dsh (mcp-client, stdio)
   └─ /bin/sh -c "dir=${GZCTF_MCP_HOME:-/Users/nax/Code/GZCTF_MCP}; exec $dir/dsh-plugin/bin/launch.sh"
-       └─ <python> -m gzctf_mcp --transport stdio --env-file <仓库>/.env
+       └─ <python> -m gzctf_mcp --transport stdio [--env-file <仓库>/.env]
 ```
 
 - patch 里的命令先检查启动器是否存在，缺失时输出 `launcher not found … set GZCTF_MCP_HOME` 并退出 1，避免只看到
@@ -58,7 +58,7 @@ dsh (mcp-client, stdio)
 
 | 变量 | 作用 |
 | --- | --- |
-| `GZCTF_ENV_FILE` | `.env` 路径；默认 `<仓库>/.env`，缺失时启动器直接报错；相对路径按仓库根解析 |
+| `GZCTF_ENV_FILE` | 可选配置文件路径。默认加载已存在的 `<仓库>/.env`，相对路径按仓库根解析 |
 | `GZCTF_MCP_HOME` | 仓库根目录；patch 用它拼出启动器路径。默认 `/Users/nax/Code/GZCTF_MCP` |
 | `GZCTF_MCP_PYTHON` | 指定 Python 解释器 |
 
@@ -87,7 +87,7 @@ dsh (mcp-client, stdio)
 | --- | --- |
 | 插件行 `failed` | 启动失败：先修 `.env` / Python 环境，再重启 dsh（或停用该 bundle 后重新启用）。行只显示阶段，详细错误在 Host 日志 |
 | 日志提示 `launcher not found at …` | `GZCTF_MCP_HOME` 或 patch 默认路径不对 |
-| 日志提示 `missing env file …` | 缺 `.env`，或 `GZCTF_ENV_FILE` 指向了不存在的文件 |
+| 日志提示 `missing env file …` | 显式设置的 `GZCTF_ENV_FILE` 指向了不存在的文件 |
 | 日志提示 `no Python with gzctf-mcp and mcp installed` | 创建 `.conda` 并 `pip install -e .`、全局安装，或安装 uv；也可用 `GZCTF_MCP_PYTHON` 指定 |
 | 首次启动很慢 | 走到 `uvx` 分支时会下载 Python 与依赖；先手动跑一次 `uvx --from . gzctf-mcp --version` 预热 |
 | 工具调用超时 | 长任务先用 `admin_batch_status` / `submission_status` 对账；需更长预算时覆盖 `toolCallTimeoutMs` |
@@ -95,7 +95,7 @@ dsh (mcp-client, stdio)
 | 仓库移动后启动失败 | bundle 是 `link:`，需按新路径重新安装；同时更新 patch 默认路径或设置 `GZCTF_MCP_HOME` |
 | 连续失败 10 次后工具消失 | 重连预算耗尽，重载配置或重启 dsh |
 
-## 验证记录
+## 早期版本验证记录
 
 - `install_bundle` 返回 `application: applied`，profile 的 `dsh.profile.bundles` 与 `link:` 依赖都指向本目录。
 - 同一会话内实际调用 `mcp__gzctf__connection_info` 成功（返回 baseUrl、workspace、Cookie 就绪、wsrx 路径），
@@ -105,6 +105,6 @@ dsh (mcp-client, stdio)
 
 ## 限制
 
-- 73 个工具的名称、说明与 schema 会进入每次模型请求，token 成本固定；不用时停用该 bundle 或行。
-- 插件不改变服务端行为：Cookie 仍在 `.env`，写操作与 429 仍不自动重试，题面与附件仍按不可信输入处理。
+- 77 个工具的名称、说明与 schema 会进入每次模型请求，token 成本固定；不用时停用该 bundle 或行。
+- 切换站点无需重启。客户端可能保留工具参数。写操作与 429 不自动重试，题面与附件按不可信输入处理。
 - 仅 POSIX：patch 通过 `/bin/sh` 启动脚本，Windows 不支持。

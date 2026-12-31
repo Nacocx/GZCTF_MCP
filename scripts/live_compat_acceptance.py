@@ -123,7 +123,7 @@ async def connect(folder, info, config=None):
         ClientSession(reader, writer) as session,
     ):
         await session.initialize()
-        assert len((await session.list_tools()).tools) == 73
+        assert len((await session.list_tools()).tools) == 77
 
         async def call(name, **arguments):
             result = await session.call_tool(name, arguments)
@@ -144,7 +144,7 @@ async def run(version):
         **info,
         "mcpVersion": __version__,
         "transport": "stdio",
-        "tools": 73,
+        "tools": 77,
         "startedAt": datetime.now(UTC).isoformat(),
         "checks": [],
         "completed": False,

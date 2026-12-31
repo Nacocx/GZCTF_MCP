@@ -94,6 +94,13 @@ async def main():
             response.raise_for_status()
             raw = response.content
     mapping = json.loads(MAPPING.read_text())
+    # Runtime site management reuses existing endpoints. Preserve the dated audit.
+    mapping["tools"].update(
+        site_connect=mapping["tools"]["auth_login"] + mapping["tools"]["check_session"],
+        site_list=[],
+        site_switch=[],
+        site_remove=[],
+    )
     mapped = {route for routes in mapping["tools"].values() for route in routes}
     current = snapshot(json.loads(raw), mapped)
     current["openapiSha256"] = hashlib.sha256(raw).hexdigest()

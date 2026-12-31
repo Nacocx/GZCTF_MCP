@@ -2,10 +2,7 @@
   "mcpServers": {
     "gzctf": {
       "command": "uvx",
-      "args": ["gzctf-mcp-nax"],
-      "env": {
-        "GZCTF_ENV_FILE": "/absolute/path/to/gzctf.env"
-      }
+      "args": ["gzctf-mcp-nax"]
     }
   }
 }

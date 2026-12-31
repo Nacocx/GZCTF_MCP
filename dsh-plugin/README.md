@@ -1,7 +1,7 @@
 # GZCTF MCP · DeepSeek Harness 插件
 
 把本仓库的 GZCTF MCP 服务（stdio）接入 DeepSeek Harness（下称 dsh）。插件本身不实现工具，只声明一条
-`@deepseek-ai/dsh-mcp-client` 连接：dsh 启动后拉起本仓库的 `bin/launch.sh`，把 MCP 服务的 73 个工具
+`@deepseek-ai/dsh-mcp-client` 连接：dsh 启动后拉起本仓库的 `bin/launch.sh`，把 MCP 服务的 77 个工具
 注册为 `mcp__gzctf__<tool>`，与内置工具一样可直接调用。仅支持 macOS/Linux（启动器用 `/bin/sh`）。
 
 ## 组成
@@ -10,7 +10,7 @@
 | --- | --- |
 | `package.json` | bundle 清单：`dsh.bundle.patch` 指向本目录的 patch，并导出 locale 与图标 |
 | `cordis.patch.yml` | 插入一条 `mcp-client` 配置行：`serverName: gzctf`、stdio、启动 `bin/launch.sh` |
-| `bin/launch.sh` | 启动器：定位仓库根目录、校验 `.env`、挑选可用的 Python，然后启动 MCP 服务 |
+| `bin/launch.sh` | 启动器：定位仓库根目录、加载可选的 `.env`、挑选可用的 Python，然后启动 MCP 服务 |
 | `locale/*.json` | bundle 卡片显示的标题、说明与详情文档路径（中英双语） |
 | `docs/` | 详情页的一句话说明与配图 |
 | `icon.svg` | bundle 图标（36×36，原创） |
@@ -20,7 +20,7 @@ bundle 的标题与图标只出现在 bundle 卡片上。
 
 ## 前置条件
 
-- 已配置 `.env`（`GZCTF_BASE_URL`、Cookie 等），可参考 `.env.example`。
+- 可直接调用 `mcp__gzctf__site_connect` 连接站点，也可用 `.env` 预设默认站点。
 - 一个能 `import gzctf_mcp, mcp` 的 Python 环境：仓库自带的 `.conda`、`pip install -e .`，或 [uv](https://docs.astral.sh/uv/)。
 - 仅 macOS/Linux。
 
@@ -49,7 +49,7 @@ bundle 以 `link:` 指向本目录，**移动仓库后必须从新路径重新�
 ```text
 dsh (mcp-client, stdio)
   └─ /bin/sh -c "…→ exec dsh-plugin/bin/launch.sh"
-       └─ <python> -m gzctf_mcp --transport stdio --env-file <仓库>/.env
+       └─ <python> -m gzctf_mcp --transport stdio [--env-file <仓库>/.env]
 ```
 
 启动器按顺序取第一个可用项（可用 = 能 `import gzctf_mcp, mcp`）：
@@ -70,12 +70,11 @@ dsh (mcp-client, stdio)
 
 | 变量 | 说明 |
 | --- | --- |
-| `GZCTF_ENV_FILE` | `.env` 路径；默认 `<仓库>/.env`，文件不存在时启动器直接报错 |
+| `GZCTF_ENV_FILE` | 可选配置文件路径。默认加载已存在的 `<仓库>/.env`，显式指定的文件必须存在 |
 | `GZCTF_MCP_HOME` | 仓库根目录；patch 用它拼出启动器路径 |
 | `GZCTF_MCP_PYTHON` | 指定 Python 解释器，覆盖自动探测 |
 
-站点地址与凭据仍在 `.env` 中（`GZCTF_BASE_URL`、`GZCTF_ADMIN_COOKIE`、`GZCTF_PLAYER_COOKIE` 等，见仓库 README）。
-凭据不会进入插件配置或对话，只在 MCP 进程内存中。
+运行时可用 `mcp__gzctf__site_list` 和 `mcp__gzctf__site_switch` 查看及切换站点。客户端可能保存消息及工具参数。
 
 ## 停用与卸载
 
@@ -84,7 +83,7 @@ dsh (mcp-client, stdio)
 
 ## 限制
 
-- 73 个工具的名称、说明与输入 schema 会进入每次请求，token 占用明显；不用时请停用。
+- 77 个工具的名称、说明与输入 schema 会进入每次请求，token 占用明显；不用时请停用。
 - 单次工具调用超时 180 秒（`toolCallTimeoutMs`）；批量部署、导入导出仍可能更久，超时后先用
   `admin_batch_status` 对账再继续。
 - `proxy_*` 需要本机 `wsrx`：源码环境可用 `scripts/install_wsrx.py`；uvx 或全局安装时请设置

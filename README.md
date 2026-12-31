@@ -1,6 +1,6 @@
 # GZCTF MCP
 
-基于 [GZCTF](https://github.com/GZTimeWalker/GZCTF) API 的非官方 MCP 服务端（Python / stdio，共 **73 个工具**），支持出题管理、赛务运营、参赛答题与容器本地代理。
+基于 [GZCTF](https://github.com/GZTimeWalker/GZCTF) API 的非官方 MCP 服务端（Python / stdio，共 **77 个工具**），支持出题管理、赛务运营、参赛答题与容器本地代理。
 
 ## 核心能力
 
@@ -19,54 +19,57 @@ uvx gzctf-mcp-nax --version
 uvx gzctf-mcp-nax
 ```
 
-服务默认在 stdio 上等待 MCP 客户端连接。首次发布前或调试本地修改时，在仓库根目录运行 `uvx --from . gzctf-mcp-nax`。
+服务通过 stdio 等待 MCP 客户端调用。0.4.0 起可以直接连接多个站点，启动时无需 `.env`。从旧版升级时可先用 `uvx gzctf-mcp-nax@latest --version` 检查版本。
 
-### 2. 配置站点
+### 2. 接入 MCP 客户端
 
-将 [配置模板](https://github.com/Nacocx/GZCTF_MCP/blob/main/.env.example) 另存为 `gzctf.env`。把 `GZCTF_WORKSPACE` 改成已有目录的绝对路径，按角色填写本地凭据。最小配置示例如下。
-
-```dotenv
-GZCTF_BASE_URL=http://localhost:8080
-GZCTF_WORKSPACE=/absolute/path/to/workspace
-```
-
-### 3. 接入 MCP 客户端
-
-把下方的配置文件路径换成本机绝对路径。桌面客户端找不到 `uvx` 时，可用 `command -v uvx` 查到的路径替换 `command`。
+把 [客户端配置](https://github.com/Nacocx/GZCTF_MCP/blob/main/examples/mcp-client.json) 加入支持本地 stdio 的 Agent。桌面客户端找不到 `uvx` 时，将 `command` 换成 `command -v uvx` 输出的绝对路径。
 
 ```json
 {
   "mcpServers": {
     "gzctf": {
       "command": "uvx",
-      "args": ["gzctf-mcp-nax"],
-      "env": {
-        "GZCTF_ENV_FILE": "/absolute/path/to/gzctf.env"
-      }
+      "args": ["gzctf-mcp-nax"]
     }
   }
 }
 ```
 
-接入后可先调用 `connection_info` 查看非敏感配置，再调用 `check_session(role="admin")` 或 `check_session(role="player")` 验证远端身份。可下载 [MCP 客户端配置](https://github.com/Nacocx/GZCTF_MCP/blob/main/examples/mcp-client.json)。
+### 3. 连接和切换站点
+
+可以直接向 Agent 说明目标站点和角色。
+
+> 连接 https://ctf.example.org，命名为「校赛」，先列出公开比赛。
+>
+> 切回「校赛」，检查选手身份，再列出我的队伍。
+
+| 工具 | 用法 |
+| --- | --- |
+| `site_connect` | 填 `base_url` 和可选别名 `name`。登录时指定 `role`（默认 `player`，管理员用 `admin`），传 `username` 和 `password` 或单独传 `cookie`。 |
+| `site_list` | 查看站点、当前选择和两个角色的配置状态。 |
+| `site_switch` | 用 `site` 指定别名或站点根地址，切换后继续使用该站点的会话。 |
+| `site_remove` | 用 `site` 移除站点及其本地会话、代理。需要在远端注销时先调用 `auth_logout`。 |
+
+新凭据验证通过后才切换。各站点的管理员和选手会话互相独立。写操作前先用 `connection_info` 核对站点，必要时用 `check_session` 验证身份。进程退出后，运行时添加的站点和会话随之清除。
+
+**聊天记录和客户端工具日志可能保存输入。** 只使用自己有权访问的站点和身份，优先使用 HTTPS。敏感凭据可通过客户端的私密输入功能或 [本地配置模板](https://github.com/Nacocx/GZCTF_MCP/blob/main/.env.example) 提供。详见 [运行时登录与切站](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/uvx-stdio.md)。
 
 ### 本地开发
 
-在仓库根目录运行以下命令。复制模板后，先填写 `.env` 中的站点、工作区和凭据。
+在仓库根目录直接运行 `uvx --from . gzctf-mcp-nax`，或使用 conda。
 
 ```bash
-cp .env.example .env
-chmod 600 .env
 conda env create --prefix ./.conda --file environment.yml
 conda activate ./.conda
-GZCTF_ENV_FILE="$PWD/.env" gzctf-mcp-nax
+gzctf-mcp-nax
 ```
 
 保留旧命令 `gzctf-mcp` 和 `python -m gzctf_mcp`，对应的 [conda 客户端配置](https://github.com/Nacocx/GZCTF_MCP/blob/main/examples/mcp-client-conda.json) 可直接修改使用。
 
 ## 配置说明
 
-> **注意**：服务**不会自动向上查找** `.env`，必须通过 `--env-file` 或 `GZCTF_ENV_FILE` 传入绝对路径（已有环境变量优先）。
+需要预设默认站点时，可用 `--env-file` 或 `GZCTF_ENV_FILE` 指定配置文件。已有环境变量优先。所有站点共用启动时的工作区。
 
 | 变量 | 说明 | 默认值 / 约束 |
 | --- | --- | --- |
@@ -81,7 +84,6 @@ GZCTF_ENV_FILE="$PWD/.env" gzctf-mcp-nax
 | `GZCTF_TIMEOUT` | HTTP 请求超时（秒） | `30` |
 | `GZCTF_MAX_FILE_BYTES` | 通用文件上传/下载大小上限（字节） | `104857600`（100 MiB） |
 
-- 凭据仅存于本地 `.env` 与进程内存中，切勿粘贴至 AI 对话或提交仓库。
 - `submit_writeup` 仅限 `.pdf` 且 ≤ 20 MiB；比赛海报与队伍头像 ≤ 3 MiB。
 
 ## 常见工作流
@@ -121,7 +123,7 @@ python scripts/install_wsrx.py
 
 从 GitHub 仓库获取 [dsh-plugin](https://github.com/Nacocx/GZCTF_MCP/tree/main/dsh-plugin)。它通过 `@deepseek-ai/dsh-mcp-client` 以 stdio 拉起本服务，把全部工具注册为 `mcp__gzctf__*`。
 
-1. 确认 `.env` 已配置，且某个 Python 环境能 `import gzctf_mcp, mcp`（见 [插件说明](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/dsh-plugin.md)）。
+1. 准备 uv，或确保某个 Python 环境能 `import gzctf_mcp, mcp`（见 [插件说明](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/dsh-plugin.md)）。
 2. 在 dsh 的「插件」页点 **Add plugin**，粘贴 `dsh-plugin/` 的绝对路径（内置能力等价于把该目录安装为 bundle）。
 3. 安装后调用 `mcp__gzctf__connection_info`，再调用 `mcp__gzctf__check_session` 验证身份；工具通常直接出现在当前会话，未出现时新开会话。
 
@@ -134,7 +136,7 @@ python -m pytest -q
 ruff check src tests
 ```
 
-- [完整工具清单（73 个）](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/tools-v0.3.md)
+- [完整工具清单（77 个）](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/tools-v0.4.md)
 - [详细使用说明](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/gap-remediation-usage.md)（加密认证、分组权限、动态附件、批量对账与错误码）
 - [uvx / stdio 分发与接入说明](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/uvx-stdio.md)
 - [DeepSeek Harness 插件接入](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/dsh-plugin.md)（bundle 结构、启动链路与故障排查）

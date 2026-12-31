@@ -85,11 +85,10 @@ async def join(api, game_id, team_id, division_id=None, invite_code=None, divisi
     }
 
 
-def register_management(tool, api, proxies):
-    # Only cache the lookup key. Re-read the mutable division on every review.
-    participation_games = {}
+def register_management(tool, sites):
 
     async def get_participation(game_id, participation_id):
+        api = sites.active.api
         rows = await api.request("admin", "GET", f"/api/game/{game_id}/Participations")
         matches = [row for row in rows if row["id"] == participation_id]
         if len(matches) != 1:
@@ -99,6 +98,7 @@ def register_management(tool, api, proxies):
     @tool(read=True)
     async def admin_list_divisions(game_id: Id) -> dict[str, Any]:
         """Read division settings including permissions and per-challenge overrides."""
+        api = sites.active.api
         game = await api.request("admin", "GET", f"/api/edit/Games/{game_id}")
         if "divisions" in game:
             return {"data": [{"name": name} for name in game["divisions"] or []], "legacy": True}
@@ -114,6 +114,7 @@ def register_management(tool, api, proxies):
         Empty inviteCode clears it; null/omitted preserves it on update.
         On legacy name-only servers only creation with a name is available.
         """
+        api = sites.active.api
         game_path = f"/api/edit/Games/{game_id}"
         async with api.game_locks[game_id]:
             game = await api.request("admin", "GET", game_path)
@@ -141,6 +142,7 @@ def register_management(tool, api, proxies):
     @tool(destructive=True)
     async def admin_delete_division(game_id: Id, division_id: Id) -> dict[str, Any]:
         """Delete a division and its permissions; inspect participation assignments first."""
+        api = sites.active.api
         return {
             "data": await api.request(
                 "admin", "DELETE", f"/api/edit/Games/{game_id}/Divisions/{division_id}"
@@ -150,8 +152,9 @@ def register_management(tool, api, proxies):
     @tool(read=True)
     async def admin_participations(game_id: Id) -> dict[str, Any]:
         """List registration IDs, assigned divisions and approval states."""
+        api = sites.active.api
         rows = await api.request("admin", "GET", f"/api/game/{game_id}/Participations")
-        participation_games.update((row["id"], game_id) for row in rows)
+        api.participation_games.update((row["id"], game_id) for row in rows)
         return {"data": rows}
 
     @tool(destructive=True)
@@ -165,7 +168,8 @@ def register_management(tool, api, proxies):
 
         On ID-based servers rejection clears the group. Set division_id to reassign on approval.
         """
-        game_id = game_id or participation_games.get(participation_id)
+        api = sites.active.api
+        game_id = game_id or api.participation_games.get(participation_id)
         path = f"/api/admin/Participation/{participation_id}"
         if status == "Rejected" and division_id is not None:
             raise GZCTFError("Rejection clears the division; omit division_id")
@@ -208,6 +212,7 @@ def register_management(tool, api, proxies):
     @tool(destructive=True)
     async def admin_update_game(game_id: Id, patch: GamePatch) -> dict[str, Any]:
         """Read full settings, merge explicit patch, validate, PUT. Blood bonuses use per mille."""
+        api = sites.active.api
         path = f"/api/edit/Games/{game_id}"
         async with api.game_locks[game_id]:
             current = await api.request("admin", "GET", path)
@@ -232,15 +237,17 @@ def register_management(tool, api, proxies):
     @tool(destructive=True)
     async def admin_delete_game(game_id: Id) -> dict[str, Any]:
         """Permanently delete an entire competition and close owned tunnels for it."""
+        api = sites.active.api
         data = await api.request("admin", "DELETE", f"/api/edit/Games/{game_id}")
-        for item in proxies.list():
+        for item in sites.active.proxies.list():
             if item["gameId"] == game_id:
-                await proxies.close_one(item["proxyId"])
+                await sites.active.proxies.close_one(item["proxyId"])
         return {"data": data}
 
     @tool(destructive=True)
     async def admin_game_poster(game_id: Id, path: str) -> dict[str, Any]:
         """Upload a competition poster from workspace (at most 3 MiB)."""
+        api = sites.active.api
         return {
             "data": await api.multipart(
                 "admin", "PUT", f"/api/edit/Games/{game_id}/Poster", path, max_bytes=3 * 1024 * 1024
@@ -250,6 +257,7 @@ def register_management(tool, api, proxies):
     @tool(read=True)
     async def admin_notices(game_id: Id) -> dict[str, Any]:
         """Read editable competition announcements."""
+        api = sites.active.api
         return {"data": await api.request("admin", "GET", f"/api/edit/Games/{game_id}/Notices")}
 
     @tool(destructive=True)
@@ -257,6 +265,7 @@ def register_management(tool, api, proxies):
         game_id: Id, content: str, notice_id: Id | None = None
     ) -> dict[str, Any]:
         """Create/update a normal announcement; cannot edit system notices."""
+        api = sites.active.api
         path = f"/api/edit/Games/{game_id}/Notices"
         return {
             "data": await api.request(
@@ -270,6 +279,7 @@ def register_management(tool, api, proxies):
     @tool(destructive=True)
     async def admin_delete_notice(game_id: Id, notice_id: Id) -> dict[str, Any]:
         """Delete a normal competition announcement."""
+        api = sites.active.api
         return {
             "data": await api.request(
                 "admin", "DELETE", f"/api/edit/Games/{game_id}/Notices/{notice_id}"
@@ -279,6 +289,7 @@ def register_management(tool, api, proxies):
     @tool()
     async def admin_flush_scoreboard(game_id: Id) -> dict[str, Any]:
         """Invalidate competition scoreboard cache."""
+        api = sites.active.api
         return {
             "data": await api.request(
                 "admin", "POST", f"/api/edit/Games/{game_id}/Scoreboard/Flush"
@@ -290,6 +301,7 @@ def register_management(tool, api, proxies):
         count: Annotated[int, Field(ge=1, le=500)] = 50, skip: Offset = 0
     ) -> dict[str, Any]:
         """Inspect uploaded file hashes and references before cleanup."""
+        api = sites.active.api
         return {
             "data": await api.request(
                 "admin", "GET", "/api/admin/Files", params={"count": count, "skip": skip}
@@ -299,6 +311,7 @@ def register_management(tool, api, proxies):
     @tool(destructive=True)
     async def admin_delete_file(file_hash: Hash, dry_run: bool = True) -> dict[str, Any]:
         """Preview/delete one file reference. Shared blobs may remain; inspect admin_files afterward."""
+        api = sites.active.api
         if dry_run:
             return {
                 "dryRun": True,
@@ -316,11 +329,13 @@ def register_management(tool, api, proxies):
     @tool(read=True)
     async def get_team(team_id: Id) -> dict[str, Any]:
         """Read team details and membership."""
+        api = sites.active.api
         return {"data": await api.request("player", "GET", f"/api/team/{team_id}")}
 
     @tool(destructive=True)
     async def save_team(team: TeamConfig, team_id: Id | None = None) -> dict[str, Any]:
         """Create/update a team. Explicit name prevents upstream defaults erasing it."""
+        api = sites.active.api
         body = team.payload()
         if team_id and "bio" not in body:
             current = await api.request("player", "GET", f"/api/team/{team_id}")
@@ -337,16 +352,19 @@ def register_management(tool, api, proxies):
     @tool(read=True)
     async def team_invite(team_id: Id) -> dict[str, Any]:
         """Read team invitation code (sensitive; share only with intended members)."""
+        api = sites.active.api
         return {"data": await api.request("player", "GET", f"/api/team/{team_id}/Invite")}
 
     @tool(destructive=True)
     async def team_rotate_invite(team_id: Id) -> dict[str, Any]:
         """Rotate the team invitation code, invalidating the old one."""
+        api = sites.active.api
         return {"data": await api.request("player", "PUT", f"/api/team/{team_id}/Invite")}
 
     @tool()
     async def team_accept_invite(code: str) -> dict[str, Any]:
         """Join a team using its invitation code."""
+        api = sites.active.api
         return {"data": await api.request("player", "POST", "/api/team/Accept", json=code)}
 
     @tool(destructive=True)
@@ -356,6 +374,7 @@ def register_management(tool, api, proxies):
         user_id: UUID | None = None,
     ) -> dict[str, Any]:
         """Leave/delete a team, kick member or transfer captaincy; kick/transfer need user UUID."""
+        api = sites.active.api
         path = f"/api/team/{team_id}"
         if action in ("kick", "transfer") and user_id is None:
             raise GZCTFError("user_id is required for kick/transfer")
@@ -374,6 +393,7 @@ def register_management(tool, api, proxies):
     @tool(destructive=True)
     async def team_avatar(team_id: Id, path: str) -> dict[str, Any]:
         """Upload a team avatar from workspace."""
+        api = sites.active.api
         return {
             "data": await api.multipart(
                 "player", "PUT", f"/api/team/{team_id}/Avatar", path, max_bytes=3 * 1024 * 1024
@@ -383,11 +403,13 @@ def register_management(tool, api, proxies):
     @tool(destructive=True)
     async def leave_game(game_id: Id) -> dict[str, Any]:
         """Withdraw current membership while Pending/Rejected; upstream forbids withdrawal after approval."""
+        api = sites.active.api
         return {"data": await api.request("player", "DELETE", f"/api/game/{game_id}")}
 
     @tool(read=True)
     async def writeup_status(game_id: Id) -> dict[str, Any]:
         """Read current team's writeup submission state."""
+        api = sites.active.api
         return {"data": await api.request("player", "GET", f"/api/game/{game_id}/Writeup")}
 
     @tool(read=True)
@@ -395,6 +417,7 @@ def register_management(tool, api, proxies):
         game_id: Id, count: Page = 50, skip: Offset = 0, hide_container: bool = False
     ) -> dict[str, Any]:
         """Read paginated competition events with organizer access."""
+        api = sites.active.api
         return {
             "data": await api.request(
                 "admin",
@@ -413,6 +436,7 @@ def register_management(tool, api, proxies):
         | None = None,
     ) -> dict[str, Any]:
         """Read paginated submissions; optional result is upstream AnswerResult enum."""
+        api = sites.active.api
         params = {"count": count, "skip": skip}
         if result is not None:
             params["type"] = result
@@ -425,18 +449,21 @@ def register_management(tool, api, proxies):
     @tool(read=True)
     async def admin_instances() -> dict[str, Any]:
         """Read active challenge container instances."""
+        api = sites.active.api
         return {"data": await api.request("admin", "GET", "/api/admin/Instances")}
 
     @tool(destructive=True)
     async def admin_stop_instance(instance_id: UUID) -> dict[str, Any]:
         """Destroy a specific challenge instance by UUID."""
+        api = sites.active.api
         data = await api.request("admin", "DELETE", f"/api/admin/Instances/{instance_id}")
-        await proxies.close_instance(instance_id)
+        await sites.active.proxies.close_instance(instance_id)
         return {"data": data}
 
     @tool(destructive=True)
     async def admin_import_game(path: str) -> dict[str, Any]:
         """Import an official game ZIP from workspace. Creates a competition; never retries."""
+        api = sites.active.api
         import zipfile
 
         file = api.local_file(path)
@@ -447,6 +474,7 @@ def register_management(tool, api, proxies):
     @tool()
     async def admin_export_game(game_id: Id, filename: str) -> dict[str, Any]:
         """Export an official ZIP to workspace/downloads; contains author-only material."""
+        api = sites.active.api
         return await api.export_binary(
             "admin", "POST", f"/api/edit/Games/{game_id}/Export", filename
         )
@@ -456,6 +484,7 @@ def register_management(tool, api, proxies):
         game_id: Id, kind: Literal["scoreboard", "submissions", "writeups"], filename: str
     ) -> dict[str, Any]:
         """Stream scoreboard/submissions XLSX or all writeups TAR to downloads; never overwrites."""
+        api = sites.active.api
         path = {
             "scoreboard": f"/api/game/{game_id}/ScoreboardSheet",
             "submissions": f"/api/game/{game_id}/SubmissionSheet",

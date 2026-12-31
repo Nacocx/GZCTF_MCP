@@ -177,7 +177,7 @@ async def batch_deploy(api, game_id, plan_file, name, dry_run=True):
         return {"completed": True, "statePath": str(path), "items": state["items"]}
 
 
-def register_batch(tool, api, proxies):
+def register_batch(tool, sites):
     @tool(destructive=True)
     async def admin_deploy_batch(
         game_id: Id, plan_file: str, state_name: str, dry_run: bool = True
@@ -187,6 +187,7 @@ def register_batch(tool, api, proxies):
         Stops at first failure. Never retries uncertain creates/uploads; inspect remote state
         then use admin_batch_reconcile. State contains IDs and hashes, never Flag/Cookie.
         """
+        api = sites.active.api
         return await batch_deploy(api, game_id, plan_file, state_name, dry_run)
 
     @tool(destructive=True)
@@ -204,6 +205,7 @@ def register_batch(tool, api, proxies):
         reference_slot identifies attachment or flag:<index>; defaults to the uncertain slot.
         Inspect reference counts and attachment ownership, not just blob existence.
         """
+        api = sites.active.api
         path = state_path(api, state_name)
         with locked(path):
             state = json.loads(path.read_text())
@@ -243,6 +245,7 @@ def register_batch(tool, api, proxies):
     @tool(read=True)
     async def admin_batch_status(state_name: str) -> dict[str, Any]:
         """Read secret-free local deployment ledger."""
+        api = sites.active.api
         path = state_path(api, state_name)
         state = json.loads(path.read_text())
         if state["identity"]["origin"] != api.settings.base_url:
@@ -252,6 +255,7 @@ def register_batch(tool, api, proxies):
     @tool(destructive=True)
     async def admin_cleanup_batch(state_name: str, dry_run: bool = True) -> dict[str, Any]:
         """Preview/delete challenges recorded by this batch. Does not delete shared blobs blindly."""
+        api = sites.active.api
         path = state_path(api, state_name)
         with locked(path):
             state = json.loads(path.read_text())
@@ -275,7 +279,9 @@ def register_batch(tool, api, proxies):
                         ):
                             raise GZCTFError("Invalid challenge inventory; cleanup stopped")
                         if entry["challengeId"] not in [c["id"] for c in remaining]:
-                            await proxies.close_for(identity["gameId"], entry["challengeId"])
+                            await sites.active.proxies.close_for(
+                                identity["gameId"], entry["challengeId"]
+                            )
                             entry["stage"] = "deleted"
                             save(path, state)
                             continue
@@ -284,7 +290,7 @@ def register_batch(tool, api, proxies):
                     await api.request(
                         "admin", "DELETE", challenge_path(identity["gameId"], entry["challengeId"])
                     )
-                    await proxies.close_for(identity["gameId"], entry["challengeId"])
+                    await sites.active.proxies.close_for(identity["gameId"], entry["challengeId"])
                     entry["stage"] = "deleted"
                     save(path, state)
             return {"completed": True, "challengeIds": ids, "blobCleanup": "inspect admin_files"}

@@ -31,6 +31,6 @@
         # Batch deploys, imports, and attachment transfers can exceed the
         # client's 60 s default; the server keeps its own per-request timeout.
         toolCallTimeoutMs: 180000
-        # A broken launcher or missing .env should fail loudly, not register an
+        # A broken launcher or missing explicit env file should fail loudly, not register an
         # empty tool set that silently disappears.
         failOnStartupError: true

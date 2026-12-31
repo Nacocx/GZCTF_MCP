@@ -4,7 +4,7 @@
 # The client starts this script over stdio; on the two native-Python paths the
 # script replaces itself with the server process so the harness owns exactly one
 # child (the uvx fallback keeps uvx as the parent). It resolves the repo from
-# its own path, loads .env, and picks the first usable Python:
+# its own path, loads an optional .env, and picks the first usable Python:
 #
 #   1. $GZCTF_MCP_PYTHON (explicit, validated)
 #   2. <repo>/.conda/bin/python       (conda env from environment.yml)
@@ -23,13 +23,17 @@ fail() {
 # Run from the checkout so a relative GZCTF_WORKSPACE and a relative
 # GZCTF_ENV_FILE both resolve against the repository, not the harness cwd.
 cd "$root"
-env_file=${GZCTF_ENV_FILE:-$root/.env}
+set -- --transport stdio
+if [ -n "${GZCTF_ENV_FILE:-}" ]; then
+    [ -f "$GZCTF_ENV_FILE" ] || fail "missing env file $GZCTF_ENV_FILE"
+    set -- "$@" --env-file "$GZCTF_ENV_FILE"
+elif [ -f "$root/.env" ]; then
+    set -- "$@" --env-file "$root/.env"
+fi
 
 usable() {
     "$1" -c 'import gzctf_mcp, mcp' >/dev/null 2>&1
 }
-
-[ -f "$env_file" ] || fail "missing env file $env_file (copy .env.example to .env and fill in the site URL and cookies)"
 
 python=
 if [ -n "${GZCTF_MCP_PYTHON:-}" ]; then
@@ -42,9 +46,9 @@ elif command -v python3 >/dev/null 2>&1 && usable "$(command -v python3)"; then
 fi
 
 if [ -n "$python" ]; then
-    exec "$python" -m gzctf_mcp --transport stdio --env-file "$env_file"
+    exec "$python" -m gzctf_mcp "$@"
 fi
 
 command -v uvx >/dev/null 2>&1 ||
     fail "no Python with gzctf-mcp and mcp installed, and uvx is unavailable; create .conda or set GZCTF_MCP_PYTHON"
-exec uvx --python 3.12 --from "$root" gzctf-mcp --transport stdio --env-file "$env_file"
+exec uvx --python 3.12 --from "$root" gzctf-mcp "$@"

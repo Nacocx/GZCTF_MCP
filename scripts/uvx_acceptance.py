@@ -19,22 +19,24 @@ async def check(source):
     example = json.loads((ROOT / "examples/mcp-client.json").read_text())["mcpServers"]["gzctf"]
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     assert example["command"] == "uvx" and example["args"] == [project["name"]]
-    assert "GZCTF_ENV_FILE" in example["env"]
+    assert not example.get("env")
     executable = shutil.which(example["command"])
     if not executable:
         raise RuntimeError("Install uv before running the uvx acceptance check")
     with tempfile.TemporaryDirectory(prefix="gzctf-uvx-") as temporary:
         workspace = Path(temporary)
-        config = workspace / "test.env"
-        # Deliberately fake origin and no credentials: no platform requests are needed.
-        config.write_text(f"GZCTF_BASE_URL=https://ctf.invalid\nGZCTF_WORKSPACE={workspace}\n")
         env = {
             key: value
             for key, value in os.environ.items()
             if not key.startswith(("GZCTF_", "CONDA_"))
             and key not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV")
         }
-        env["GZCTF_ENV_FILE"] = str(config)
+        # Exercise the wheel with no preconfiguration and the sdist with legacy settings.
+        use_config = source.name.endswith(".tar.gz")
+        if use_config:
+            config = workspace / "test.env"
+            config.write_text(f"GZCTF_BASE_URL=https://ctf.invalid\nGZCTF_WORKSPACE={workspace}\n")
+            env["GZCTF_ENV_FILE"] = str(config)
         parameters = StdioServerParameters(
             command=executable,
             args=["--python", "3.12", "--from", str(source), *example["args"]],
@@ -47,12 +49,17 @@ async def check(source):
         ):
             await session.initialize()
             tools = (await session.list_tools()).tools
-            assert len(tools) == 73
+            assert len(tools) == 77
+            assert {"site_connect", "site_switch", "site_list", "site_remove"} <= {
+                t.name for t in tools
+            }
             result = await session.call_tool("connection_info", {})
             assert not result.isError
             info = result.structuredContent
             assert info["mcpVersion"] == project["version"]
-            assert info["baseUrl"] == "https://ctf.invalid"
+            assert info["baseUrl"] == (
+                "https://ctf.invalid" if use_config else "http://localhost:8080"
+            )
             assert info["workspace"] == str(workspace.resolve())
             assert not info["adminConfigured"] and not info["playerConfigured"]
             missing = await session.call_tool("list_teams", {})
@@ -70,7 +77,7 @@ async def check(source):
                 "tools/list",
                 "connection_info",
                 "package_version",
-                "explicit_env_file",
+                "explicit_env_file" if use_config else "no_configuration",
                 "workspace_outside_source",
                 "missing_auth_isError",
                 "resources/list",

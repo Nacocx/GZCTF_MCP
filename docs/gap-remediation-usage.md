@@ -1,12 +1,14 @@
-# v0.3 使用说明
+# GZCTF MCP 使用说明
 
 ## 认证
+
+0.4.0 起可通过 [site_connect](uvx-stdio.md) 在进程内接入多个站点。用 `site_switch` 按别名或地址切换，等待切换成功后再调用业务工具。运行时登录过期后重新调用 `site_connect`。
 
 `connection_info` 离线返回 `mcpVersion`。部署端可填写 `GZCTF_PLATFORM_VERSION` 和 `GZCTF_SOURCE_COMMIT`，分别对应 `platformVersion` 和 `sourceCommit`，未配置时为 null。Docker 验收脚本从容器版本文件和镜像标签写入这两项。兼容逻辑直接读取 API 返回的字段。
 
 `list_games`、`get_game`、`notices`、`scoreboard`、`platform_config` 默认使用 `role="auto"`。已有选手会话、Cookie 或完整账密时使用选手身份，其余情况匿名。可传 `role="public"` 强制匿名，或传 `role="player"` 要求选手身份。`platform_config` 也接受 `admin`。已选择身份后遇到认证错误直接返回错误。比赛列表每页上限为公开 50 条、管理 100 条。
 
-`.env.example` 新增 `GZCTF_ADMIN_USERNAME/PASSWORD`、`GZCTF_PLAYER_USERNAME/PASSWORD`。密码只放本地环境。没有 Cookie 时首次请求会尝试一次账密登录；Cookie 过期不会重放写请求，先调用 `auth_login(role)` 再核对上次操作结果。Cookie 支持原始 Token、完整头值或 `Cookie:` 前缀，分块 Cookie 必须提供完整头。
+`.env.example` 新增 `GZCTF_ADMIN_USERNAME/PASSWORD`、`GZCTF_PLAYER_USERNAME/PASSWORD`。对启动时配置的账号，没有 Cookie 时首次请求会尝试一次账密登录；Cookie 过期不会重放写请求，先调用 `auth_login(role)` 再核对上次操作结果。Cookie 支持原始 Token、完整头值或 `Cookie:` 前缀，分块 Cookie 必须提供完整头。
 
 `auth_requirements` 读取公开配置与验证码类型；非 None 时传入站点认可的 `challenge` 结果。`auth_pow_challenge` 只领取谜题，不绕过或代替验证码验证。`auth_logout` 清除当前内存会话；环境账密仍存在时后续请求可再次自动登录。密码与 Flag 按当前公开密钥采用官方 X25519 + SHA256 + AES-GCM 协议；公钥异常时停止，不降级发送明文。
 

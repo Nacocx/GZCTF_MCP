@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 — 2026-12-31
+
+- 新增 `site_connect`、`site_list`、`site_switch` 和 `site_remove`，共 77 个工具。uvx 和 dsh 均可无配置启动，运行中按地址或别名切换。保留默认站点、环境变量和显式配置文件。见[接入说明](uvx-stdio.md)和[多站点规格](runtime-sites-spec.md)。
+- 支持在指定站点使用账号密码或 Cookie 验证选手、管理员身份。登录失败保留原会话。切换等待在途调用结束。各站点独立持有登录会话、上传引用、报名查询记录和代理。运行时密码不会写入配置，客户端仍可能记录输入。
+- 78 项本地测试通过，离线核对 76 个已映射 API 操作。wheel 和源码包通过 Twine 与 uvx stdio 检查。在同一个 MCP 进程中用本地 GZCTF v1.10.2 验证双角色账密、v1.6.0 验证 Cookie，完成往返切换、注销和移除。另验证了无配置的 dsh 启动脚本。
+
 ## 0.3.2 — 2026-12-31
 
 - 准备以 `gzctf-mcp-nax` 在 PyPI 首发，补全发行元数据、README 和客户端示例。保留 `gzctf-mcp` 入口和 `gzctf_mcp` 导入名。源码包精简为 Python 包、构建文件、README 和许可文件，dsh 插件、开发工具和验收资料从仓库获取。

@@ -21,16 +21,16 @@ Workflow name 只填文件名。[GitHub 环境](https://github.com/Nacocx/GZCTF_
 ```bash
 out="$(mktemp -d)"
 uv build --no-sources --python 3.12 --out-dir "$out"
-uv run --no-project --python 3.12 scripts/check_dist.py "$out" --tag v0.3.2
+uv run --no-project --python 3.12 scripts/check_dist.py "$out" --tag v0.4.0
 uv run --no-project --isolated --python 3.12 --with "$out"/*.whl \
   scripts/uvx_acceptance.py --source "$out"/*.whl --source "$out"/*.tar.gz
 ```
 
-检查项覆盖包名、标签、产物文件清单、许可文件，以及两个真实 uvx 子进程的 MCP 版本、握手、73 个工具、配置、缺少认证时的错误和资源发现。验收使用临时工作区及虚构站点，不需要平台账号。
+检查项覆盖包名、标签、产物文件清单、许可文件，以及两个真实 uvx 子进程的 MCP 版本、握手、77 个工具、配置、缺少认证时的错误和资源发现。wheel 无配置启动，源码包加载临时配置文件。两个进程均不连接真实站点。
 
 ## 正式发布
 
-1. 核对 `pyproject.toml` 的 `project.version` 和 `src/gzctf_mcp/__init__.py` 的 `__version__`，更新 [变更记录](CHANGELOG.md)。首次使用 `0.3.2`，后续发布递增版本。
-2. 将包含工作流的代码合入 GitHub 默认分支。在 [新建 Release](https://github.com/Nacocx/GZCTF_MCP/releases/new) 选择对应提交，用 `v0.3.2` 这样的标签发布正式版。只推标签、保存草稿或勾选预发布均不会上传。
+1. 核对 `pyproject.toml` 的 `project.version` 和 `src/gzctf_mcp/__init__.py` 的 `__version__`，更新 [变更记录](CHANGELOG.md)。每次发布使用新版本号。
+2. 将包含工作流的代码合入 GitHub 默认分支。在 [新建 Release](https://github.com/Nacocx/GZCTF_MCP/releases/new) 选择对应提交，用 `v0.4.0` 这样的标签发布正式版。只推标签、保存草稿或勾选预发布均不会上传。
 3. 在 [GitHub Actions](https://github.com/Nacocx/GZCTF_MCP/actions/workflows/publish.yml) 确认构建和发布任务成功。仅发布任务具有 OIDC 权限，使用 [uv Trusted Publishing](https://docs.astral.sh/uv/guides/integration/github/#publishing-to-pypi) 上传已验收的 wheel 与源码包。
-4. 核对 [PyPI 发布文件](https://pypi.org/project/gzctf-mcp-nax/#files)，在源码目录外运行 `uvx --isolated gzctf-mcp-nax@0.3.2 --version` 并按 [接入说明](uvx-stdio.md) 验证客户端。
+4. 核对 [PyPI 发布文件](https://pypi.org/project/gzctf-mcp-nax/#files)，在源码目录外运行 `uvx --isolated gzctf-mcp-nax@0.4.0 --version` 并按 [接入说明](uvx-stdio.md) 验证客户端。
