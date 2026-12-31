@@ -4,33 +4,17 @@ import asyncio
 import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
-from urllib.parse import urlsplit
-
-import httpx
 
 from .client import Client, GZCTFError, normalize_cookie
-from .config import Settings
+from .config import Settings, normalize_origin
 from .proxy import ProxyManager
 
 
 def origin(value: str) -> str:
-    value = value.strip()
     try:
-        parsed = urlsplit(value)
-        if (
-            parsed.scheme in ("http", "https")
-            and parsed.hostname
-            and parsed.username is None
-            and parsed.path in ("", "/")
-            and not re.search(r"[\\?#\s\x00-\x1f\x7f]", value)
-            and parsed.port != 0
-        ):
-            url = httpx.URL(value)
-            if url.host and not url.userinfo:
-                return str(url).rstrip("/")
-    except (ValueError, httpx.InvalidURL):
-        pass
-    raise GZCTFError("Provide an HTTP(S) site origin without credentials, path or query")
+        return normalize_origin(value)
+    except ValueError as exc:
+        raise GZCTFError(str(exc)) from None
 
 
 @dataclass
@@ -67,6 +51,7 @@ class Sites:
             max_file_bytes=settings.max_file_bytes,
             max_tunnels=settings.max_tunnels,
             wsrx_binary=settings.wsrx_binary,
+            wsrx_sha256=settings.wsrx_sha256,
         )
         self.factory = factory
         self.current = Site(initial, "default")
@@ -159,10 +144,18 @@ class Sites:
             self.current = old
             return old.summary()
 
-        config = replace(self.defaults, base_url=key)
-        setattr(config, f"{role}_cookie", cookie)
-        setattr(config, f"{role}_username", username)
-        setattr(config, f"{role}_password", password)
+        try:
+            config = replace(
+                self.defaults,
+                base_url=key,
+                **{
+                    f"{role}_cookie": cookie,
+                    f"{role}_username": username,
+                    f"{role}_password": password,
+                },
+            )
+        except ValueError as exc:
+            raise GZCTFError(str(exc)) from None
         candidate = self.factory(config)
         try:
             try:

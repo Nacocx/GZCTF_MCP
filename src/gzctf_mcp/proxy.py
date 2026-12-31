@@ -1,17 +1,29 @@
 """Managed, loopback-only wsrx CLI tunnels for GZCTF PlatformProxy instances."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
 import re
-import shutil
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID, uuid4
 
 from .client import Client, GZCTFError
+from .config import transport_url
+from .private_files import app_directory, check_private_file, private_directory
+
+# SHA256 of the CLI inside each archive pinned by scripts/install_wsrx.py (0.6.2).
+WSRX_SHA256 = {
+    "macos-aarch64": "29704813efa731299b9e5ff6cf32b2946fdd8dfeda3af20c278558b6b488bd1c",
+    "macos-x86_64": "ba05edfe8e34fb5be00b5daaa69a155886225e75247e89e1763cd1ed5b3760f0",
+    "linux-gnu-x86_64": "9a1f00484600530959ec35280e976afb4a3924842fc82a8c13fa68561f335c2a",
+    "linux-musl-x86_64": "98a771e6244983ef9654c89c1e8661b3b8a889bec7a91dcb207396f64c459b0f",
+    "windows-msvc-x86_64": "51003de7b3f4865df678bc44e8061bc9f775e21d1abd1f7aeb3efe22d47d64f4",
+}
 
 
 class _HideProxyCapabilities(logging.Filter):
@@ -56,13 +68,40 @@ class ProxyManager:
             logger.addFilter(_HideProxyCapabilities())
 
     def binary(self):
-        executable = shutil.which(self.settings.wsrx_binary)
-        if executable is None:
+        source = Path(self.settings.wsrx_binary)
+        if not source.is_absolute() or not source.is_file():
             raise GZCTFError(
-                "wsrx CLI was not found. Run python scripts/install_wsrx.py and set "
-                "GZCTF_WSRX_BINARY to the installed executable, or install wsrx on PATH."
+                "Run python scripts/install_wsrx.py and set GZCTF_WSRX_BINARY "
+                "to the absolute path of the installed executable."
             )
-        return str(Path(executable).resolve())
+        # Snapshot before validation. Neither launch reopens the workspace file.
+        content = source.read_bytes()
+        digest = hashlib.sha256(content).hexdigest()
+        expected = self.settings.wsrx_sha256.lower()
+        if digest not in ({expected} if expected else WSRX_SHA256.values()):
+            raise GZCTFError(
+                "Unverified wsrx SHA256. Install the official CLI or configure "
+                "GZCTF_WSRX_SHA256 using a trusted build digest."
+            )
+        home = private_directory(app_directory())
+        root = private_directory(home / "wsrx")
+        folder = private_directory(root / digest)
+        executable = folder / ("wsrx.exe" if os.name == "nt" else "wsrx")
+        if not executable.exists():
+            fd, name = tempfile.mkstemp(dir=folder)
+            temporary = Path(name)
+            try:
+                with os.fdopen(fd, "wb") as out:
+                    out.write(content)
+                if os.name != "nt":
+                    temporary.chmod(0o500)
+                os.replace(temporary, executable)
+            finally:
+                temporary.unlink(missing_ok=True)
+        check_private_file(executable)
+        if executable.read_bytes() != content:
+            raise GZCTFError("Private wsrx copy failed verification")
+        return str(executable)
 
     @staticmethod
     def child_env():
@@ -112,6 +151,7 @@ class ProxyManager:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             env=self.child_env(),
+            cwd=Path(executable).parent,
         )
         try:
             stdout, _ = await asyncio.wait_for(process.communicate(), 5)
@@ -231,12 +271,18 @@ class ProxyManager:
                 raise GZCTFError("GZCTF_MAX_TUNNELS reached; close an existing proxy first")
             executable = self.binary()
             version = await self.version(executable)
-            scheme = "wss" if self.settings.base_url.startswith("https://") else "ws"
-            remote = scheme + self.settings.base_url[self.settings.base_url.index(":") :] + path
+            origin = transport_url(self.settings.base_url)
+            scheme = {"https": "wss", "http": "ws"}.get(origin.scheme)
+            if not scheme:
+                raise GZCTFError("Invalid proxy origin")
+            remote = str(origin.copy_with(scheme=scheme, path=path))
+            runner = Path(__file__).resolve().with_name("_wsrx_runner.py")
+            if runner.is_symlink() or not runner.is_file():
+                raise GZCTFError("Expected the installed wsrx supervisor")
             process = await asyncio.create_subprocess_exec(
                 sys.executable,
-                "-m",
-                "gzctf_mcp._wsrx_runner",
+                "-I",
+                str(runner),
                 executable,
                 "connect",
                 remote,
@@ -249,6 +295,7 @@ class ProxyManager:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
                 env=self.child_env(),
+                cwd=Path(executable).parent,
                 stdin=asyncio.subprocess.PIPE,
             )
             try:

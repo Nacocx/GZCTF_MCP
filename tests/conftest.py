@@ -8,7 +8,15 @@ from gzctf_mcp.server import create_server
 
 
 @pytest.fixture
-def settings(tmp_path):
+def private_home(monkeypatch, tmp_path_factory):
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    return home
+
+
+@pytest.fixture
+def settings(tmp_path, private_home):
     return Settings(
         base_url="https://ctf.test",
         workspace=tmp_path,

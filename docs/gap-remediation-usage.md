@@ -2,7 +2,7 @@
 
 ## 认证
 
-0.4.0 起可通过 [site_connect](uvx-stdio.md) 在进程内接入多个站点。用 `site_switch` 按别名或地址切换，等待切换成功后再调用业务工具。运行时登录过期后重新调用 `site_connect`。
+0.4.0 起可通过 [site_connect](uvx-stdio.md) 在进程内接入多个站点。0.4.1 起仅本机回环地址允许通过 HTTP 登录，远程认证须使用 HTTPS。用 `site_switch` 按别名或地址切换，等待切换成功后再调用业务工具。运行时登录过期后重新调用 `site_connect`。
 
 `connection_info` 离线返回 `mcpVersion`。部署端可填写 `GZCTF_PLATFORM_VERSION` 和 `GZCTF_SOURCE_COMMIT`，分别对应 `platformVersion` 和 `sourceCommit`，未配置时为 null。Docker 验收脚本从容器版本文件和镜像标签写入这两项。兼容逻辑直接读取 API 返回的字段。
 
@@ -63,7 +63,7 @@
 
 队伍工具包括创建/修改、详情、邀请码查询/轮换/接受、队长转移、踢人、退出/删除和头像上传。转移/踢人需要用户 UUID。`writeup_status` 查询提交状态，PDF 提交仍使用 `submit_writeup`。`admin_events/admin_submissions/admin_instances/admin_stop_instance` 观察赛务和处理实例；删除实例和比赛会关闭本 MCP 管理的相应隧道。
 
-`admin_export_game` 写出官方 ZIP，`admin_import_game` 上传官方 ZIP；`admin_export_records(kind="scoreboard"|"submissions"|"writeups")` 写出 XLSX 或 TAR。输出位于 workspace/downloads，不覆盖文件，限制大小并返回 SHA256，不解压、不把二进制误解析为 JSON。导出含组织者资料，应妥善保存。
+`admin_export_game` 写出官方 ZIP，`admin_import_game` 上传官方 ZIP，`admin_export_records(kind="scoreboard"|"submissions"|"writeups")` 写出 XLSX 或 TAR。导出和附件下载独占创建 `workspace/downloads/` 内的文件，限制大小并返回 SHA256。已有目录须属于当前用户，拒绝链接和目录联接。macOS 和 Linux 将目录收紧到 0700，新文件为 0600。Windows 通过 ACL 限制为当前用户，若原目录授权给了其他账号，请改用新的私有工作区。
 
 ## 批量部署与清理
 
@@ -71,18 +71,24 @@
 {"game_id":1,"plan_file":"examples/batch/plan.json","state_name":"trial-1","dry_run":true}
 ```
 
-调用 `admin_deploy_batch`，检查预演后同参设置 `dry_run:false`。按顺序执行，第一次失败即停止。再次调用使用相同 state_name/计划可跳过已完成项并恢复已记录 ID 的禁用题。工作区 `.mcp-state/` 保存目标、输入及附件指纹、进度、ID 和上传哈希，不保存明文 Flag/Cookie/密码。计划和附件内容变化会拒绝恢复；已清理的计划不可重用，应更换 state_name。
+调用 `admin_deploy_batch`，检查预演后同参设置 `dry_run:false`。每批至多 100 道题、10000 个本地附件引用。按顺序执行，第一次失败即停止。使用相同的 `state_name` 和原计划可跳过已完成项并恢复已记录 ID 的禁用题。保留原计划和本地附件，恢复、人工核对和清理都要验证指纹。
+
+0.4.1 起，账本位于 `~/.gzctf-mcp/batches/`，按站点和工作区隔离。预演返回 `statePath`。请将 `GZCTF_WORKSPACE` 指向独立的内容目录，避免用整个用户主目录。账本记录创建归属、进度、题目 ID 与指纹。
+
+升级时保留工作区内的 `.mcp-state/` 原件，同名操作会停止。先在原比赛核对已有题目和附件，未完成的题目用新的 `state_name`、已确认的 `challengeId` 和本地附件路径恢复。已完成的旧题无需重新部署。
 
 状态文件权限 0600，原子替换；同一状态名有进程锁。进程崩溃后可能留下 `.lock` 或 `.tmp`，必须先核对原站状态，再由操作者删除残留锁/临时文件。锁仅保护同一状态文件；不同状态名、独立单题调用或其它客户端仍不能并发编辑相同题目。
 
-新账本使用 `uploadReferences` 按 `attachment`（公共附件）或 `flag:0`、`flag:1` 等清单索引记录上传归属，状态为 uploading/uploaded/binding/bound。恢复只使用属于该位置的已确认引用；多个位置使用相同内容也分别记录。旧版未完成账本如果只有 `uploadedHashes`，先核对远端，再新建包含已有题目 ID 和本地附件路径的计划/状态；已经完成的旧条目仍可跳过。
+账本使用 `uploadReferences` 按 `attachment`（公共附件）或 `flag:0`、`flag:1` 等清单索引记录上传归属，状态为 uploading/uploaded/binding/bound。恢复只使用属于该位置的已确认引用，多个位置使用相同内容也分别记录。
 
 处于 creating/uploading 的不确定状态不会自动重放。核对原站后调用 `admin_batch_reconcile(state_name,key,challenge_id,uploaded_hashes,reference_slot)`：创建结果已确认时传 `uploaded_hashes:[]`；确认某一次上传已完成且尚未被绑定消费时传 `[hash]`，`reference_slot` 指定已记录位置（默认使用 uncertainSlot）。仅发现文件存在不足以证明引用可用。对 uploading 位置传 `[]` 明确表示已确认上传未发生，恢复时才允许重新上传；已绑定引用不能这样释放。绑定响应丢失时先正常恢复，读回发现同一附件就完成该位置，发现缺失则停止等待核对。完成项代表上次成功，不是持续监控原站资源是否又被修改。
 
-`admin_batch_status` 查看进度。`admin_cleanup_batch` 默认预演，仅清理账本明确记录的题目（包括显式传入的已有题目 ID，执行前务必核对）。`admin_delete_file` 默认预演，实际请求可能只减少共享引用，不宣称物理存储已删除；使用 `admin_files` 和新的资产 URL 复核。不会批量删除原站所有文件。
+`admin_batch_status` 查看进度。`admin_cleanup_batch` 默认预演。`challengeIds` 仅列出本批确认创建且尚未清理的题目，`skippedChallengeIds` 列出计划指定或人工认领的已有题目。执行删除前再次核对比赛、题目 ID、标题和类型。已有题目如需删除，单独核对后调用 `admin_delete_challenge`。
+
+`admin_delete_file` 默认预演，实际请求可能只减少共享引用。使用 `admin_files` 和新的资产 URL 复核。
 
 清理在 DELETE 前保存 deleting。若删除已生效但响应丢失，再次调用时先确认管理员可访问原比赛，读取完整题目列表；已确认不存在的 deleting 条目会记为 deleted 后继续清理。权限失败或比赛不存在会停止，不能把所有 404 都当作成功。
 
 ## 错误
 
-MCP isError 的文本包含结构化 JSON 字段：httpStatus、businessStatus（有安全格式时）、脱敏限长的 title、nextStep、retryable、automaticRetry=false；认证错误还提示 nextTool。429 的 Retry-After 只接受数字。原始 HTML、任意响应文本和请求秘密不直接输出。网络错误提示写入结果不确定，部署另外返回 completed=false、失败阶段及资源清单。
+MCP isError 的文本包含 `httpStatus`、脱敏限长的 `title`、`nextStep`、`retryable` 和 `automaticRetry=false`。仅当状态与 HTTP 码一致或属于已知业务标识，并且不含请求敏感值时，才返回 `businessStatus`。认证错误还提示 `nextTool`。429 的 Retry-After 只接受数字。网络错误提示写入结果不确定，部署另外返回 completed=false、失败阶段及资源清单。

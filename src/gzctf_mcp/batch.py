@@ -5,70 +5,34 @@ removing it. An uncertain create/upload must be explicitly reconciled, never rep
 """
 
 import hashlib
-import json
-import os
 import re
-from contextlib import contextmanager
 from typing import Any
 
 from pydantic import Field
 
+from .batch_state import (
+    MAX_REFERENCES,
+    Identifier,
+    Key,
+    fingerprint,
+    load,
+    locked,
+    save,
+    state_path,
+)
 from .client import GZCTFError
 from .models import ChallengeManifest, Id, Model
 from .workflow import challenge_path, deploy
 
 
 class BatchItem(Model):
-    key: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    key: Key
     manifest: ChallengeManifest
-    challenge_id: Id | None = None
+    challenge_id: Identifier | None = None
 
 
 class BatchPlan(Model):
     items: list[BatchItem] = Field(min_length=1, max_length=100)
-
-
-def state_path(api, name):
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
-        raise GZCTFError("State name must be a simple identifier")
-    root = api.settings.workspace / ".mcp-state"
-    root.mkdir(mode=0o700, exist_ok=True)
-    if not root.resolve().is_relative_to(api.settings.workspace):
-        raise GZCTFError("State directory must remain inside workspace")
-    path = root / (name + ".json")
-    if path.is_symlink():
-        raise GZCTFError("State file cannot be a symlink")
-    return path
-
-
-def save(path, value):
-    temporary = path.with_suffix(".tmp")
-    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        with os.fdopen(fd, "w") as output:
-            json.dump(value, output, ensure_ascii=False, indent=2)
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
-@contextmanager
-def locked(path):
-    lock = path.with_suffix(".lock")
-    try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError:
-        raise GZCTFError(
-            "Batch locked. If the process crashed, inspect remote state before removing .lock"
-        ) from None
-    try:
-        os.write(fd, str(os.getpid()).encode())
-        yield
-    finally:
-        os.close(fd)
-        lock.unlink(missing_ok=True)
 
 
 def load_plan(api, file):
@@ -78,22 +42,57 @@ def load_plan(api, file):
         raise GZCTFError("Batch keys must be unique")
     if len({i.manifest.challenge.title for i in plan.items}) != len(plan.items):
         raise GZCTFError("Batch titles must be unique")
+    ids = [item.challenge_id for item in plan.items if item.challenge_id is not None]
+    if len(ids) != len(set(ids)):
+        raise GZCTFError("Batch challenge IDs must be unique")
     digest = hashlib.sha256(raw)
+    references = 0
     for item in plan.items:
+        manifest = item.manifest
+        references += bool(
+            manifest.attachment_path
+            or (manifest.attachment and manifest.attachment.attachment_type == "Local")
+        )
+        references += sum(f.attachment_type == "Local" for f in manifest.flags)
+        if references > MAX_REFERENCES:
+            raise GZCTFError(f"Batch exceeds the limit of {MAX_REFERENCES} attachment references")
         paths = [item.manifest.attachment_path] + [f.attachment_path for f in item.manifest.flags]
         for path in filter(None, paths):
             digest.update(hashlib.sha256(api.local_file(path).read_bytes()).digest())
     return plan, digest.hexdigest()
 
 
+def creation_fingerprint(identity, item, challenge_id):
+    challenge = item.manifest.challenge
+    return fingerprint(identity, item.key, challenge_id, challenge.title, challenge.type)
+
+
+def verify_plan(state, plan, digest):
+    identity = state["identity"]
+    if digest != identity["fingerprint"] or set(state["items"]) != {i.key for i in plan.items}:
+        raise GZCTFError("Batch target/input fingerprint differs from saved state")
+    for item in plan.items:
+        entry = state["items"][item.key]
+        if item.challenge_id is not None and (
+            entry["createdByBatch"] or entry["challengeId"] != item.challenge_id
+        ):
+            raise GZCTFError("Existing challenge differs from recorded batch assignment")
+        if entry["createdByBatch"] and entry["resourceFingerprint"] != creation_fingerprint(
+            identity, item, entry["challengeId"]
+        ):
+            raise GZCTFError("Batch creation fingerprint mismatch")
+
+
 async def batch_deploy(api, game_id, plan_file, name, dry_run=True):
-    plan, fingerprint = load_plan(api, plan_file)
+    plan, digest = load_plan(api, plan_file)
     path = state_path(api, name)
     identity = {
         "origin": api.settings.base_url,
         "gameId": game_id,
         "workspace": str(api.settings.workspace),
-        "fingerprint": fingerprint,
+        "stateName": name,
+        "planFile": str(api.local_file(plan_file).relative_to(api.settings.workspace)),
+        "fingerprint": digest,
     }
     if dry_run:
         return {
@@ -112,14 +111,22 @@ async def batch_deploy(api, game_id, plan_file, name, dry_run=True):
         }
     with locked(path):
         if path.exists():
-            state = json.loads(path.read_text())
-            if state.get("identity") != identity:
+            state = load(api, path, name)
+            if state["identity"] != identity:
                 raise GZCTFError("Batch target/input fingerprint differs from saved state")
+            verify_plan(state, plan, digest)
         else:
             state = {
+                "version": 1,
                 "identity": identity,
                 "items": {
-                    i.key: {"stage": "ready", "challengeId": i.challenge_id, "uploadedHashes": []}
+                    i.key: {
+                        "stage": "ready",
+                        "challengeId": i.challenge_id,
+                        "createdByBatch": False,
+                        "uploadedHashes": [],
+                        "uploadReferences": {},
+                    }
                     for i in plan.items
                 },
             }
@@ -138,14 +145,14 @@ async def batch_deploy(api, game_id, plan_file, name, dry_run=True):
                     "nextTool": "admin_batch_reconcile",
                     "statePath": str(path),
                 }
-            if entry["uploadedHashes"] and "uploadReferences" not in entry:
-                raise GZCTFError(
-                    "Legacy upload ledger has no attachment ownership. Inspect existing "
-                    "attachments and use a new state name with local attachment paths."
-                )
-            references = entry.setdefault("uploadReferences", {})
+            references = entry["uploadReferences"]
 
-            def checkpoint(stage, challenge_id, digest=None, slot=None, entry=entry):
+            def checkpoint(stage, challenge_id, digest=None, slot=None, entry=entry, item=item):
+                if stage == "created":
+                    entry["createdByBatch"] = True
+                    entry["resourceFingerprint"] = creation_fingerprint(
+                        identity, item, challenge_id
+                    )
                 entry.update(stage=stage, challengeId=challenge_id)
                 if digest and stage == "uploaded":
                     entry["uploadedHashes"].append(digest)
@@ -208,9 +215,8 @@ def register_batch(tool, sites):
         api = sites.active.api
         path = state_path(api, state_name)
         with locked(path):
-            state = json.loads(path.read_text())
-            if state["identity"]["origin"] != api.settings.base_url:
-                raise GZCTFError("Saved origin differs from current target")
+            state = load(api, path, state_name)
+            verify_plan(state, *load_plan(api, state["identity"]["planFile"]))
             if any(not re.fullmatch(r"[0-9a-f]{64}", h) for h in uploaded_hashes):
                 raise GZCTFError("Expected lowercase SHA256 hashes")
             current = await api.request(
@@ -224,7 +230,7 @@ def register_batch(tool, sites):
             if entry.get("challengeId") not in (None, challenge_id):
                 raise GZCTFError("Cannot reassign an existing item's challenge ID")
             slot = reference_slot or entry.get("uncertainSlot")
-            references = entry.setdefault("uploadReferences", {})
+            references = entry["uploadReferences"]
             if uploaded_hashes:
                 if len(uploaded_hashes) != 1 or slot not in references:
                     raise GZCTFError("Confirm one previously recorded upload slot at a time")
@@ -247,50 +253,65 @@ def register_batch(tool, sites):
         """Read secret-free local deployment ledger."""
         api = sites.active.api
         path = state_path(api, state_name)
-        state = json.loads(path.read_text())
-        if state["identity"]["origin"] != api.settings.base_url:
-            raise GZCTFError("Saved origin differs from current target")
-        return state
+        return load(api, path, state_name)
 
     @tool(destructive=True)
     async def admin_cleanup_batch(state_name: str, dry_run: bool = True) -> dict[str, Any]:
-        """Preview/delete challenges recorded by this batch. Does not delete shared blobs blindly."""
+        """Preview/delete only confirmed batch creations. Existing and adopted IDs are skipped."""
         api = sites.active.api
         path = state_path(api, state_name)
         with locked(path):
-            state = json.loads(path.read_text())
+            state = load(api, path, state_name)
             identity = state["identity"]
-            if identity["origin"] != api.settings.base_url:
-                raise GZCTFError("Saved origin differs from current target")
-            ids = [e["challengeId"] for e in state["items"].values() if e.get("challengeId")]
+            verify_plan(state, *load_plan(api, identity["planFile"]))
+            game_id = identity["gameId"]
+            targets = {
+                key: entry
+                for key, entry in state["items"].items()
+                if entry["createdByBatch"] and entry["stage"] != "deleted"
+            }
+            summary = {
+                "gameId": game_id,
+                "challengeIds": [e["challengeId"] for e in targets.values()],
+                "skippedChallengeIds": [
+                    e["challengeId"]
+                    for e in state["items"].values()
+                    if e["challengeId"] and not e["createdByBatch"]
+                ],
+            }
             if dry_run:
-                return {"dryRun": True, "gameId": identity["gameId"], "challengeIds": ids}
+                return {"dryRun": True, **summary}
             # A missing challenge is only meaningful after proving access to its parent.
-            await api.request("admin", "GET", f"/api/edit/Games/{identity['gameId']}")
-            for entry in state["items"].values():
-                if entry.get("challengeId") and entry["stage"] != "deleted":
-                    if entry["stage"] == "deleting":
-                        remaining = await api.request(
-                            "admin", "GET", challenge_path(identity["gameId"])
-                        )
-                        if not isinstance(remaining, list) or any(
-                            not isinstance(c, dict) or not isinstance(c.get("id"), int)
-                            for c in remaining
-                        ):
-                            raise GZCTFError("Invalid challenge inventory; cleanup stopped")
-                        if entry["challengeId"] not in [c["id"] for c in remaining]:
-                            await sites.active.proxies.close_for(
-                                identity["gameId"], entry["challengeId"]
-                            )
-                            entry["stage"] = "deleted"
-                            save(path, state)
-                            continue
+            if targets:
+                game = await api.request("admin", "GET", f"/api/edit/Games/{game_id}")
+                if (
+                    not isinstance(game, dict)
+                    or type(game.get("id")) is not int
+                    or game["id"] != game_id
+                ):
+                    raise GZCTFError("Unexpected parent game; cleanup stopped")
+            for key, entry in targets.items():
+                cid = entry["challengeId"]
+                endpoint = challenge_path(game_id, cid)
+                missing = False
+                if entry["stage"] == "deleting":
+                    remaining = await api.request("admin", "GET", challenge_path(game_id))
+                    if not isinstance(remaining, list) or any(
+                        not isinstance(c, dict) or type(c.get("id")) is not int or c["id"] <= 0
+                        for c in remaining
+                    ):
+                        raise GZCTFError("Invalid challenge inventory; cleanup stopped")
+                    missing = not any(c["id"] == cid for c in remaining)
+                if not missing:
+                    current = await api.request("admin", "GET", endpoint)
+                    if not isinstance(current, dict) or entry["resourceFingerprint"] != fingerprint(
+                        identity, key, current.get("id"), current.get("title"), current.get("type")
+                    ):
+                        raise GZCTFError("Remote challenge identity changed; cleanup stopped")
                     entry["stage"] = "deleting"
                     save(path, state)
-                    await api.request(
-                        "admin", "DELETE", challenge_path(identity["gameId"], entry["challengeId"])
-                    )
-                    await sites.active.proxies.close_for(identity["gameId"], entry["challengeId"])
-                    entry["stage"] = "deleted"
-                    save(path, state)
-            return {"completed": True, "challengeIds": ids, "blobCleanup": "inspect admin_files"}
+                    await api.request("admin", "DELETE", endpoint)
+                await sites.active.proxies.close_for(game_id, cid)
+                entry["stage"] = "deleted"
+                save(path, state)
+            return {"completed": True, **summary, "blobCleanup": "inspect admin_files"}

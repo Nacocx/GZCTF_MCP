@@ -34,7 +34,7 @@ Agent 将第一条指令中的地址和用户提供的凭据交给 `site_connect
 }
 ```
 
-- `base_url` 只填协议、主机及可选端口。优先使用 HTTPS。比赛链接中额外的路径交给 Agent 解析，站点不接受地址内嵌的凭据。
+- `base_url` 只填协议、主机及可选端口。0.4.1 起，远程登录、Cookie 和已认证请求必须使用 HTTPS。外部 HTTP 站点只能匿名访问。地址中不能嵌入凭据。
 - `name` 可省略。别名支持中文、字母、数字、点、下划线和连字符，最长 64 字符。已有别名不能用于其他地址。
 - `role` 默认为 `player`。同一站点可分别登录 `player` 和 `admin`。传入新的凭据只替换对应角色，验证失败保留原会话和当前选择。管理员还要通过管理端权限验证。
 - 新地址省略凭据时匿名连接。已有地址省略凭据时恢复会话。若只想匿名查看公开信息，可在 `list_games` 等支持身份选择的工具中指定 `role="public"`。
@@ -62,4 +62,12 @@ uvx gzctf-mcp-nax --env-file /absolute/path/to/gzctf.env
 uvx --from . gzctf-mcp-nax
 ```
 
-旧命令 `gzctf-mcp`、[conda 配置](../examples/mcp-client-conda.json) 和 `python -m gzctf_mcp` 仍可用。使用 PlatformProxy 时另行安装 WebSocketReflectorX CLI，将 `wsrx` 加入 PATH 或设置 `GZCTF_WSRX_BINARY`。详见 [发布和本地验收](pypi.md)。
+本机 HTTP 开发支持回环 IP。为避免代理和主机名解析影响连接，HTTP 的 `localhost` 固定连接 `127.0.0.1`，仅监听 IPv6 的站点请用 `http://[::1]:8080`。启动预设和 `site_connect` 使用相同规则。
+
+旧命令 `gzctf-mcp`、[conda 配置](../examples/mcp-client-conda.json) 和 `python -m gzctf_mcp` 仍可用。详见 [发布和本地验收](pypi.md)。
+
+## 使用容器代理
+
+0.4.1 起，使用 uvx 或 wheel 时请把 `GZCTF_WSRX_BINARY` 设为官方 wsrx 0.6.2 可执行文件的绝对路径。仅将程序加入 PATH 无法启用代理。源码环境仍可通过 `python scripts/install_wsrx.py` 安装到项目的固定位置。普通直连模式无需配置。
+
+服务启动代理前核对可执行文件的 SHA256。使用自编译版本时，同时配置来自可信构建记录的 `GZCTF_WSRX_SHA256`，填写可执行文件本身的 64 位十六进制摘要。版本检查和连接共用 `~/.gzctf-mcp/wsrx/` 下按摘要保存的私有副本。HTTPS 站点使用 WSS。

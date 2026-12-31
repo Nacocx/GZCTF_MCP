@@ -12,7 +12,8 @@ from urllib.parse import unquote, urlsplit
 
 import httpx
 
-from .config import Settings
+from .config import AUTH_TRANSPORT_ERROR, Settings, allows_auth, transport_url
+from .private_files import download_file
 
 
 class GZCTFError(RuntimeError):
@@ -22,6 +23,18 @@ class GZCTFError(RuntimeError):
         super().__init__(message)
         self.http_status = http_status
         self.html_response = html_response
+
+
+async def _authenticated_request(request: httpx.Request):
+    if not allows_auth(request.url):
+        raise GZCTFError(AUTH_TRANSPORT_ERROR)
+
+
+async def _anonymous_request(request: httpx.Request):
+    if not allows_auth(request.url):
+        # A public HTTP endpoint may set cookies on an earlier response.
+        request.headers.pop("cookie", None)
+        request.headers.pop("authorization", None)
 
 
 def normalize_cookie(value):
@@ -37,26 +50,29 @@ def normalize_cookie(value):
 
 class Client:
     def __init__(self, settings: Settings, transport=None):
+        settings.validate_credentials()
         self.settings = settings
+        endpoint = transport_url(settings.base_url)
+        # Local HTTP must not be forwarded to a proxy supplied by the environment.
+        options = {
+            "base_url": endpoint,
+            "timeout": settings.timeout,
+            "follow_redirects": False,
+            "transport": transport,
+            "trust_env": endpoint.scheme == "https" or not allows_auth(endpoint),
+        }
         self.sessions = {
             role: httpx.AsyncClient(
-                base_url=settings.base_url,
-                timeout=settings.timeout,
-                follow_redirects=False,
+                **options,
                 headers={"Cookie": normalize_cookie(cookie)} if cookie else {},
-                transport=transport,
+                event_hooks={"request": [_authenticated_request]},
             )
             for role, cookie in [
                 ("admin", settings.admin_cookie),
                 ("player", settings.player_cookie),
             ]
         }
-        self.public = httpx.AsyncClient(
-            base_url=settings.base_url,
-            timeout=settings.timeout,
-            follow_redirects=False,
-            transport=transport,
-        )
+        self.public = httpx.AsyncClient(**options, event_hooks={"request": [_anonymous_request]})
         self.authenticated = set()
         self.auth_locks = {role: asyncio.Lock() for role in self.sessions}
         self.game_locks = defaultdict(asyncio.Lock)
@@ -142,6 +158,8 @@ class Client:
         return self.sessions[role]
 
     async def ensure_auth(self, role):
+        if not allows_auth(self.sessions[role].base_url):
+            raise GZCTFError(AUTH_TRANSPORT_ERROR)
         if getattr(self.settings, f"{role}_cookie") or role in self.authenticated:
             return
         async with self.auth_locks[role]:
@@ -190,6 +208,8 @@ class Client:
             ) from None
 
     async def login(self, role, challenge=None):
+        if not allows_auth(self.sessions[role].base_url):
+            raise GZCTFError(AUTH_TRANSPORT_ERROR)
         username = getattr(self.settings, f"{role}_username")
         password = getattr(self.settings, f"{role}_password")
         if not username or not password:
@@ -232,6 +252,32 @@ class Client:
             raise GZCTFError("File is empty or exceeds GZCTF_MAX_FILE_BYTES")
         return candidate
 
+    def _request_secrets(self, request, sensitive):
+        secrets = set(sensitive)
+        cookies = {request.headers.get("cookie", "")}
+        for role, client in self.sessions.items():
+            secrets.add(getattr(self.settings, f"{role}_username"))
+            secrets.add(getattr(self.settings, f"{role}_password"))
+            secrets.update(cookie.value for cookie in client.cookies.jar)
+            cookies.add(getattr(self.settings, f"{role}_cookie"))
+            cookies.add(client.headers.get("cookie", ""))
+        for header in cookies:
+            secrets.add(header)
+            secrets.update(part.partition("=")[2].strip() for part in header.split(";"))
+
+        def values(obj):
+            if isinstance(obj, str):
+                yield obj
+            elif isinstance(obj, (dict, list)):
+                for value in obj.values() if isinstance(obj, dict) else obj:
+                    yield from values(value)
+
+        try:
+            secrets.update(values(json.loads(request.content)))
+        except (ValueError, RuntimeError, httpx.RequestNotRead):
+            pass
+        return sorted(filter(None, secrets), key=len, reverse=True)
+
     def check_response(self, response, sensitive=(), *, role=None):
         code = response.status_code
         if code >= 300:
@@ -265,39 +311,16 @@ class Client:
                 body = {}
             # Never echo arbitrary upstream text or reflected request secrets.
             if isinstance(body, dict):
-                request_cookie = response.request.headers.get("cookie", "")
-                cookie_values = [part.partition("=")[2] for part in request_cookie.split(";")]
+                secrets = self._request_secrets(response.request, sensitive)
                 status = body.get("status")
-                if (
-                    isinstance(status, (int, str))
-                    and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", str(status))
-                    and not any(value and value in str(status) for value in cookie_values)
-                ):
+                known_status = (type(status) is int and status == code) or (
+                    isinstance(status, str) and status in {"InvalidInviteCode", str(code)}
+                )
+                if known_status and not any(secret in str(status) for secret in secrets):
                     details["businessStatus"] = status
                 title = body.get("title")
                 if isinstance(title, str):
-                    secrets = [request_cookie, *cookie_values, *sensitive] + [
-                        getattr(self.settings, f"{r}_{k}")
-                        for r in self.sessions
-                        for k in ("cookie", "password", "username")
-                    ]
-                    try:
-                        request_body = json.loads(response.request.content)
-
-                        def values(obj):
-                            if isinstance(obj, str):
-                                yield obj
-                            elif isinstance(obj, dict):
-                                for value in obj.values():
-                                    yield from values(value)
-                            elif isinstance(obj, list):
-                                for value in obj:
-                                    yield from values(value)
-
-                        secrets.extend(values(request_body))
-                    except (ValueError, RuntimeError, httpx.RequestNotRead):
-                        pass
-                    for secret in sorted(filter(None, secrets), key=len, reverse=True):
+                    for secret in secrets:
                         title = title.replace(secret, "[redacted]")
                     title = re.sub(r"(?i)(?:flag|ctf)\{[^}]*\}", "[redacted]", title)
                     title = re.sub(r"[\x00-\x1f\x7f]", " ", title)
@@ -419,52 +442,39 @@ class Client:
         if not re.fullmatch(r"[\w. -]{1,180}", filename) or filename in (".", ".."):
             raise GZCTFError("filename must be a simple file name")
         folder = self.settings.workspace / "downloads"
-        folder.mkdir(exist_ok=True)
-        if not folder.resolve().is_relative_to(self.settings.workspace):
-            raise GZCTFError("downloads must remain inside GZCTF_WORKSPACE")
         destination = folder / filename
-        async with self.stream(role, "GET", asset_path) as response:
-            size = 0
-            digest = hashlib.sha256()
-            # Exclusive creation also rejects existing symlinks and prevents overwrites.
-            with destination.open("xb") as output:
-                try:
-                    async for chunk in response.aiter_bytes():
-                        size += len(chunk)
-                        if size > self.settings.max_file_bytes:
-                            raise GZCTFError("Download exceeds GZCTF_MAX_FILE_BYTES")
-                        output.write(chunk)
-                        digest.update(chunk)
-                    if digest.hexdigest() != decoded.split("/")[2]:
-                        raise GZCTFError("Downloaded asset SHA256 does not match its URL")
-                except BaseException:
-                    destination.unlink(missing_ok=True)
-                    raise
+        with download_file(folder, filename) as output:
+            async with self.stream(role, "GET", asset_path) as response:
+                size = 0
+                digest = hashlib.sha256()
+                async for chunk in response.aiter_bytes():
+                    size += len(chunk)
+                    if size > self.settings.max_file_bytes:
+                        raise GZCTFError("Download exceeds GZCTF_MAX_FILE_BYTES")
+                    output.write(chunk)
+                    digest.update(chunk)
+                if digest.hexdigest() != decoded.split("/")[2]:
+                    raise GZCTFError("Downloaded asset SHA256 does not match its URL")
         return {"path": str(destination), "bytes": size, "sha256": digest.hexdigest()}
 
     async def export_binary(self, role, method, endpoint, filename):
         if not re.fullmatch(r"[\w. -]{1,180}", filename) or filename in (".", ".."):
             raise GZCTFError("Use a simple output filename")
         folder = self.settings.workspace / "downloads"
-        folder.mkdir(exist_ok=True)
-        if not folder.resolve().is_relative_to(self.settings.workspace):
-            raise GZCTFError("downloads must remain inside workspace")
         destination = folder / filename
-        async with self.stream(role, method, endpoint) as response:
-            if any(t in response.headers.get("content-type", "") for t in ("json", "text/html")):
-                raise GZCTFError("Expected binary export, received JSON/HTML")
-            digest, size = hashlib.sha256(), 0
-            with destination.open("xb") as output:
-                try:
-                    async for chunk in response.aiter_bytes():
-                        size += len(chunk)
-                        if size > self.settings.max_file_bytes:
-                            raise GZCTFError("Export exceeds file size limit")
-                        digest.update(chunk)
-                        output.write(chunk)
-                    if size == 0:
-                        raise GZCTFError("Empty binary export")
-                except BaseException:
-                    destination.unlink(missing_ok=True)
-                    raise
+        with download_file(folder, filename) as output:
+            async with self.stream(role, method, endpoint) as response:
+                if any(
+                    t in response.headers.get("content-type", "") for t in ("json", "text/html")
+                ):
+                    raise GZCTFError("Expected binary export, received JSON/HTML")
+                digest, size = hashlib.sha256(), 0
+                async for chunk in response.aiter_bytes():
+                    size += len(chunk)
+                    if size > self.settings.max_file_bytes:
+                        raise GZCTFError("Export exceeds file size limit")
+                    digest.update(chunk)
+                    output.write(chunk)
+                if size == 0:
+                    raise GZCTFError("Empty binary export")
         return {"path": str(destination), "bytes": size, "sha256": digest.hexdigest()}
