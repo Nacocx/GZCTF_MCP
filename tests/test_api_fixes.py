@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 from datetime import datetime
+from pathlib import Path
 
 import httpx
 import pytest
@@ -325,38 +326,36 @@ async def test_game_datetime_readback_uses_upstream_millisecond_precision(harnes
 
 
 async def test_cleanup_recovers_lost_delete_reply_and_checks_parent(harness, settings):
-    directory = settings.workspace / ".mcp-state"
-    directory.mkdir()
-    path = directory / "cleanup.json"
-    path.write_text(
-        json.dumps(
-            {
-                "identity": {"origin": settings.base_url, "gameId": 1},
-                "items": {
-                    "one": {"challengeId": 9, "stage": "complete"},
-                    "two": {"challengeId": 10, "stage": "complete"},
-                },
-            }
-        )
-    )
-    existing = {9, 10}
+    items = [{"key": k, "manifest": {"challenge": {"title": k}}} for k in ("one", "two")]
+    (settings.workspace / "plan.json").write_text(json.dumps({"items": items}))
+    existing = {}
     deleted = []
     parent_access = True
 
     def handler(r):
         if r.url.path.endswith("/Games/1"):
             return httpx.Response(200, json={"id": 1}) if parent_access else httpx.Response(403)
-        if r.method == "GET":
+        if r.method == "POST":
+            cid = len(existing) + 9
+            existing[cid] = dict(json.loads(r.content), id=cid)
+            return httpx.Response(200, json=existing[cid])
+        if r.url.path.endswith("/Challenges"):
             return httpx.Response(200, json=[{"id": i} for i in existing])
         identifier = int(r.url.path.rsplit("/", 1)[1])
+        if r.method in ("GET", "PUT"):
+            return httpx.Response(200, json=existing[identifier])
+        assert r.method == "DELETE"
         assert identifier in existing
-        existing.remove(identifier)
+        del existing[identifier]
         deleted.append(identifier)
         if identifier == 9:
             raise httpx.ReadTimeout("lost reply", request=r)
         return httpx.Response(200)
 
-    server, _ = harness(handler)
+    server, api = harness(handler)
+    result = await batch_deploy(api, 1, "plan.json", "cleanup", False)
+    assert result["completed"]
+    path = Path(result["statePath"])
     args = {"state_name": "cleanup", "dry_run": False}
     with pytest.raises(ToolError, match="may already have completed"):
         await server.call_tool("admin_cleanup_batch", args)

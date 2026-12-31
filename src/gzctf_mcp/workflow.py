@@ -201,6 +201,8 @@ async def deploy(
                 json=manifest.challenge.model_dump(by_alias=True),
             )
             challenge_id = current["id"]
+            if type(challenge_id) is not int or challenge_id <= 0:
+                raise GZCTFError("Invalid created challenge ID; inspect the original game")
             result["challengeId"] = challenge_id
             record("created", challenge_id)
         path = challenge_path(game_id, challenge_id)

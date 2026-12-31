@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gzctf-mcp-nax"
-version = "0.4.0"
+version = "0.4.1"
 description = "Unofficial Model Context Protocol (MCP) server for GZCTF organizers and players"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -19,7 +19,14 @@ classifiers = [
 ]
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/WebSocketReflectorX-MIT.txt"]
-dependencies = ["mcp>=1.26,<2", "httpx>=0.28,<1", "pydantic>=2.11,<3", "python-dotenv>=1,<2", "cryptography>=44,<51"]
+dependencies = [
+    "mcp>=1.26,<2",
+    "httpx>=0.28,<1",
+    "pydantic>=2.11,<3",
+    "python-dotenv>=1,<2",
+    "cryptography>=44,<51",
+    "pywin32>=306; sys_platform == 'win32'",
+]
 
 [project.urls]
 Homepage = "https://github.com/Nacocx/GZCTF_MCP"

@@ -1,3 +1,3 @@
 """GZCTF organizer and player MCP adapter."""
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"

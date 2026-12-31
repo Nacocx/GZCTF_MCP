@@ -80,4 +80,4 @@
 | `admin_deploy_batch` | `game_id*`, `plan_file*`, `state_name*`, `dry_run` | Preview/run a JSON batch plan. Persist IDs atomically; resume with identical inputs. |
 | `admin_batch_reconcile` | `state_name*`, `key*`, `challenge_id*`, `uploaded_hashes*`, `reference_slot` | After manual upstream inspection, bind an uncertain batch item to its existing ID. |
 | `admin_batch_status` | `state_name*` | Read secret-free local deployment ledger. |
-| `admin_cleanup_batch` | `state_name*`, `dry_run` | Preview/delete challenges recorded by this batch. Does not delete shared blobs blindly. |
+| `admin_cleanup_batch` | `state_name*`, `dry_run` | Preview/delete only confirmed batch creations. Existing and adopted IDs are skipped. |

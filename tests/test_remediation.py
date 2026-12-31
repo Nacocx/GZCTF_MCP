@@ -1,6 +1,8 @@
 import base64
 import hashlib
 import json
+import os
+from pathlib import Path
 
 import httpx
 import pytest
@@ -167,9 +169,11 @@ async def test_batch_uncertain_create_requires_reconciliation(harness, settings)
     assert not result["completed"]
     result = await batch_deploy(client, 1, "plan.json", "test", False)
     assert result["stage"] == "creating" and len(calls) == 1
-    ledger = settings.workspace / ".mcp-state/test.json"
+    ledger = Path(result["statePath"])
+    assert not ledger.is_relative_to(settings.workspace)
     assert "flag{" not in ledger.read_text()
-    assert ledger.stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":
+        assert ledger.stat().st_mode & 0o777 == 0o600
     plan["items"][0]["manifest"]["challenge"]["title"] = "modified"
     (settings.workspace / "plan.json").write_text(json.dumps(plan))
     with pytest.raises(GZCTFError, match="fingerprint"):
@@ -212,7 +216,7 @@ async def test_batch_upload_timeout_keeps_id_without_reupload(harness, settings)
     assert not result["completed"]
     result = await batch_deploy(client, 1, "plan.json", "test", False)
     assert result["stage"] == "uploading"
-    ledger = json.loads((settings.workspace / ".mcp-state/test.json").read_text())
+    ledger = json.loads(Path(result["statePath"]).read_text())
     assert ledger["items"]["one"]["challengeId"] == 9
     assert sum(r.url.path == "/api/assets" for r in calls) == 1
 

@@ -1,8 +1,10 @@
 import asyncio
+import hashlib
 import json
 import logging
 import os
 import sys
+from pathlib import Path
 from uuid import UUID
 
 import httpx
@@ -53,17 +55,26 @@ asyncio.run(main())
 
 
 @pytest_asyncio.fixture
-async def proxy_harness(tmp_path):
+async def proxy_harness(tmp_path, private_home):
     clients = []
     managers = []
 
-    def make(binary="missing-gzctf-wsrx", mode="PlatformProxy", entry_override=None, maximum=8):
+    def make(
+        binary="missing-gzctf-wsrx",
+        mode="PlatformProxy",
+        entry_override=None,
+        maximum=8,
+        base_url="https://ctf.test",
+    ):
         settings = Settings(
-            base_url="https://ctf.test",
+            base_url=base_url,
             workspace=tmp_path,
             admin_cookie="admin=secret",
             player_cookie="player=secret",
             wsrx_binary=binary,
+            wsrx_sha256=hashlib.sha256(Path(binary).read_bytes()).hexdigest()
+            if Path(binary).is_absolute()
+            else "",
             max_tunnels=maximum,
         )
         requests = []
@@ -159,15 +170,21 @@ async def test_admin_route_and_maximum(proxy_harness, fake_cli, monkeypatch):
     original = asyncio.create_subprocess_exec
 
     async def capture(*args, **kwargs):
+        assert Path(kwargs["cwd"]).is_relative_to(Path.home() / ".gzctf-mcp")
         invocations.append(args)
         return await original(*args, **kwargs)
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", capture)
-    manager, requests, _ = proxy_harness(binary=fake_cli, maximum=1)
+    manager, requests, _ = proxy_harness(
+        binary=fake_cli, maximum=1, base_url="HtTpS://CTF.test:443/"
+    )
     first = await manager.open(1, 2, "admin", 0)
     assert requests[-1].url.path == "/api/proxy/noinst/" + str(UUID(int=2))
     assert requests[-1].headers["cookie"] == "admin=secret"
     connection_args = next(args for args in invocations if "connect" in args)
+    assert connection_args[1] == "-I" and Path(connection_args[2]).is_absolute()
+    assert Path(connection_args[2]).name == "_wsrx_runner.py"
+    assert connection_args[3] == invocations[0][0] != fake_cli
     remote = connection_args[connection_args.index("connect") + 1]
     assert remote == "wss://ctf.test/api/proxy/noinst/" + str(UUID(int=2))
     assert "secret" not in json.dumps(invocations)
@@ -234,7 +251,7 @@ def test_proxy_configuration_limits(tmp_path):
         Settings(workspace=tmp_path, max_tunnels=33)
 
 
-async def test_force_killed_parent_does_not_leave_cli_listener(tmp_path, fake_cli):
+async def test_force_killed_parent_does_not_leave_cli_listener(tmp_path, fake_cli, private_home):
     state = tmp_path / "owned-port.json"
     program = """
 import asyncio, json, sys
@@ -252,7 +269,8 @@ async def main():
             return httpx.Response(204)
         return httpx.Response(200, json={'context':{'instanceEntry': str(UUID(int=2))}})
     api=Client(Settings(base_url='https://ctf.test', workspace=Path(sys.argv[2]).parent,
-                        player_cookie='test', wsrx_binary=sys.argv[1]), transport=httpx.MockTransport(handler))
+                        player_cookie='test', wsrx_binary=sys.argv[1], wsrx_sha256=sys.argv[3]),
+               transport=httpx.MockTransport(handler))
     manager=ProxyManager(api)
     result=await manager.open(1,2,'player',0)
     Path(sys.argv[2]).write_text(json.dumps(result))
@@ -265,6 +283,7 @@ asyncio.run(main())
         program,
         fake_cli,
         str(state),
+        hashlib.sha256(Path(fake_cli).read_bytes()).hexdigest(),
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL,
     )
@@ -291,3 +310,32 @@ asyncio.run(main())
         if parent.returncode is None:
             parent.kill()
             await parent.wait()
+
+
+async def test_cli_must_be_absolute_and_verified_before_any_launch(
+    proxy_harness, tmp_path, monkeypatch
+):
+    async def no_process(*args, **kwargs):
+        pytest.fail("Unverified CLI reached subprocess launch")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", no_process)
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / ("wsrx.exe" if os.name == "nt" else "wsrx")
+    source.write_bytes(b"fixture")
+    manager, _, _ = proxy_harness(binary="wsrx")
+    with pytest.raises(GZCTFError, match="absolute"):
+        await manager.open(1, 2, "player", 0)
+    manager, _, _ = proxy_harness(binary=str(source))
+    expected = manager.settings.wsrx_sha256
+    manager.settings.wsrx_sha256 = ""
+    with pytest.raises(GZCTFError, match="SHA256"):
+        await manager.open(1, 2, "player", 0)
+    manager.settings.wsrx_sha256 = "0" * 64
+    with pytest.raises(GZCTFError, match="SHA256"):
+        await manager.open(1, 2, "player", 0)
+    manager.settings.wsrx_sha256 = expected
+    copy = Path(manager.binary())
+    source.write_bytes(b"changed")
+    assert copy.read_bytes() == b"fixture"
+    with pytest.raises(GZCTFError, match="SHA256"):
+        await manager.open(1, 2, "player", 0)
