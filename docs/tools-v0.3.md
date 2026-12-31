@@ -10,15 +10,15 @@
 | `auth_pow_challenge` | 无 | Get the platform-issued PoW challenge, without bypassing its validation. |
 | `auth_login` | `role*`, `challenge` | Log in once using environment credentials and optional CAPTCHA response. Never retries. |
 | `auth_logout` | `role*` | Invalidate the chosen session and clear its in-memory Cookie. |
-| `list_games` | `count`, `skip` | List visible competitions using the player session. |
-| `get_game` | `game_id*` | Read game details and participation requirements. |
+| `list_games` | `count`, `skip`, `role` | List visible competitions. Auto uses a configured player or reads anonymously. |
+| `get_game` | `game_id*`, `role` | Read game details. Auto includes participation status when a player is configured. |
 | `list_teams` | 无 | List teams associated with the configured player account. |
 | `join_check` | `game_id*` | Read available teams/divisions and registration conditions before joining. |
 | `join_game` | `game_id*`, `team_id*`, `division_id`, `invite_code`, `division_name` | Register an existing team. Approval may still be required by the organizer. |
 | `list_challenges` | `game_id*` | Read participant challenge list and current team information (requires participation). |
 | `get_challenge` | `game_id*`, `challenge_id*` | Read participant-facing challenge content, attachment and current container details. |
-| `scoreboard` | `game_id*` | Read the competition scoreboard. |
-| `notices` | `game_id*`, `count`, `skip` | Read competition announcements. |
+| `scoreboard` | `game_id*`, `role` | Read the competition scoreboard. |
+| `notices` | `game_id*`, `count`, `skip`, `role` | Read competition announcements. |
 | `submit_flag` | `game_id*`, `challenge_id*`, `flag*` | Submit one candidate flag once. Query submission_status; an ID is not an Accepted verdict. |
 | `submission_status` | `game_id*`, `challenge_id*`, `submission_id*` | Query asynchronous verdict. FlagSubmitted is pending; only Accepted means solved. |
 | `container_action` | `game_id*`, `challenge_id*`, `action*` | Start, extend, or stop the team's challenge container. Stop destroys its runtime state. |
@@ -31,7 +31,7 @@
 | `admin_get_challenge` | `game_id*`, `challenge_id*` | Read organizer configuration and flags. Author-only; do not share with contestants. |
 | `admin_create_challenge` | `game_id*`, `challenge*` | Create a disabled challenge shell; type is fixed at creation. Then configure/attach flags. |
 | `admin_update_challenge` | `game_id*`, `challenge_id*`, `configuration*` | Update specified fields only. isEnabled publishes/disables; disabling stops all containers. |
-| `admin_upload_file` | `path*` | Upload a workspace file; grants one attachment reference in this MCP session. |
+| `admin_upload_file` | `path`, `paths`, `filename` | Provide path or paths. Optional filename applies to all files in one multipart upload. |
 | `admin_set_attachment` | `game_id*`, `challenge_id*`, `attachment*` | Replace/remove common attachment. DynamicAttachment uses admin_add_flags instead. |
 | `admin_add_flags` | `game_id*`, `challenge_id*`, `flags*` | Append flags. Each Local attachment consumes one upload from this MCP session. |
 | `admin_delete_flag` | `game_id*`, `challenge_id*`, `flag_id*` | Delete a particular flag by its ID. |
@@ -39,7 +39,7 @@
 | `admin_test_container` | `game_id*`, `challenge_id*`, `action*` | Start/destroy organizer test container; read its state with admin_get_challenge. |
 | `admin_deploy_challenge` | `game_id*`, `manifest*`, `dry_run`, `challenge_id` | Validate/preview an authoring manifest; dry_run=false creates/configures/uploads/publishes. |
 | `admin_deploy_manifest_file` | `game_id*`, `path*`, `dry_run`, `challenge_id` | Read a JSON manifest inside workspace and run the same deploy workflow. |
-| `platform_config` | `role` | Read platform portMapping and container lifetime/renewal settings with the chosen session. |
+| `platform_config` | `role` | Read port mapping and container lifetime settings. Auto works without a session. |
 | `proxy_open` | `game_id*`, `challenge_id*`, `role`, `local_port` | Connect an existing container via managed wsrx on 127.0.0.1 (port 0 auto-selects). |
 | `proxy_list` | 无 | List only tunnels owned by this MCP process, without disclosing upstream capability URLs. |
 | `proxy_close` | `proxy_id*` | Close this MCP process's local tunnel; does not stop the remote challenge container. |
@@ -47,7 +47,7 @@
 | `admin_save_division` | `game_id*`, `division*`, `division_id` | Create/update division. Named permission list is ORed; [] denies all, All includes review. |
 | `admin_delete_division` | `game_id*`, `division_id*` | Delete a division and its permissions; inspect participation assignments first. |
 | `admin_participations` | `game_id*` | List registration IDs, assigned divisions and approval states. |
-| `admin_review_participation` | `participation_id*`, `status*`, `division_id` | Review registration, optionally assign a division. Uses participation ID, not team ID. |
+| `admin_review_participation` | `participation_id*`, `status*`, `division_id`, `game_id` | Review a registration. Pass game_id or list admin_participations first to keep its group. |
 | `admin_update_game` | `game_id*`, `patch*` | Read full settings, merge explicit patch, validate, PUT. Blood bonuses use per mille. |
 | `admin_delete_game` | `game_id*` | Permanently delete an entire competition and close owned tunnels for it. |
 | `admin_game_poster` | `game_id*`, `path*` | Upload a competition poster from workspace (at most 3 MiB). |

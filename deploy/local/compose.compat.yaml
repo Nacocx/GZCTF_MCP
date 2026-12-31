@@ -1,0 +1,11 @@
+# Use a distinct -p project for each version. Keep existing fixtures and their volumes intact.
+services:
+  gzctf:
+    image: ${COMPAT_IMAGE:-gztime/gzctf@sha256:1014e21d6a76b6c75737877c22caf535c0f731a74ff1c9a65a98073f70ab7897}
+    ports: !override
+      - '127.0.0.1:${COMPAT_PORT:-18083}:8080'
+    environment:
+      GZCTF_GlobalConfig__ApiEncryption: 'true'
+      # Route challenge traffic over the loopback platform, without publishing Docker ports.
+      GZCTF_ContainerProvider__PortMappingType: PlatformProxy
+      GZCTF_ContainerProvider__DockerConfig__ChallengeNetwork: ${COMPOSE_PROJECT_NAME}-challenges

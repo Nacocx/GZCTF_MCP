@@ -1,9 +1,14 @@
 import subprocess
 import sys
 
+from gzctf_mcp import __version__
+
 
 def test_cli_help_version_and_transport_validation():
-    for args, expected in [(["--help"], "--transport"), (["--version"], "gzctf-mcp 0.3.1")]:
+    for args, expected in [
+        (["--help"], "--transport"),
+        (["--version"], f"gzctf-mcp {__version__}"),
+    ]:
         result = subprocess.run(
             [sys.executable, "-m", "gzctf_mcp", *args], capture_output=True, text=True, check=True
         )

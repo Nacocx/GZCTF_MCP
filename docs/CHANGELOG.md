@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2 — 2026-12-31
+
+- 修复审核只修改状态时原分组丢失的问题。通过比赛 ID 或本会话的参与记录定位原组，提交后核对状态和分组。比赛存在分组但无可报名分组时允许不选组。
+- 新增旧版名称分组、缺失报名检查接口和 `containerExposePort` 适配。公开查询支持自动选择会话或指定匿名，管理员比赛分页上限提高到 100。连接信息分开报告 MCP 版本和可选的部署信息。
+- `admin_upload_file` 保留单文件参数，增加多文件和统一文件名。逐个核对上传结果后登记引用。更新 [工具清单](tools-v0.3.md) 和 [使用说明](gap-remediation-usage.md)。
+- 新增 OpenAPI 差异检查和 [Docker 兼容验收](compat-1.10.md)。v1.10.2、v1.9.0、v1.6.0 共 26 组实际 MCP 检查通过，另有 18 项定向回归通过。见 [规格](compat-1.10-spec.md)。
+
 ## 未发布 — 2026-11-19
 
 - 新增 dsh bundle `dsh-plugin/`：通过 `@deepseek-ai/dsh-mcp-client` 以 stdio 接入本服务，把 73 个工具注册为 `mcp__gzctf__*`；启动器自动定位仓库、校验 `.env`，并按 `GZCTF_MCP_PYTHON` → `.conda` → `python3` → `uvx` 选择解释器。

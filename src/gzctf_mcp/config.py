@@ -1,4 +1,5 @@
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -29,6 +30,8 @@ class Settings:
     max_tunnels: int = 8
     timeout: float = 30
     max_file_bytes: int = 100 * 1024 * 1024
+    platform_version: str | None = None
+    source_commit: str | None = None
 
     def __post_init__(self):
         url = urlsplit(self.base_url)
@@ -48,6 +51,12 @@ class Settings:
             raise ValueError("Timeout and file size limit must be positive")
         if not 1 <= self.max_tunnels <= 32:
             raise ValueError("GZCTF_MAX_TUNNELS must be between 1 and 32")
+        if self.platform_version and not re.fullmatch(
+            r"v?\d+\.\d+\.\d+(?:\.\d+)?", self.platform_version
+        ):
+            raise ValueError("GZCTF_PLATFORM_VERSION must be a release version such as 1.10.2")
+        if self.source_commit and not re.fullmatch(r"[a-fA-F0-9]{7,40}", self.source_commit):
+            raise ValueError("GZCTF_SOURCE_COMMIT must be a Git commit hash")
         self.base_url = self.base_url.rstrip("/")
         self.workspace = self.workspace.expanduser().resolve(strict=True)
         if not self.workspace.is_dir():
@@ -71,4 +80,6 @@ class Settings:
             max_tunnels=int(os.getenv("GZCTF_MAX_TUNNELS", "8")),
             timeout=float(os.getenv("GZCTF_TIMEOUT", "30")),
             max_file_bytes=int(os.getenv("GZCTF_MAX_FILE_BYTES", str(100 * 1024 * 1024))),
+            platform_version=os.getenv("GZCTF_PLATFORM_VERSION") or None,
+            source_commit=os.getenv("GZCTF_SOURCE_COMMIT") or None,
         )

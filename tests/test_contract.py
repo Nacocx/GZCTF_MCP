@@ -53,7 +53,10 @@ async def test_identity_submission_and_pending(harness):
 
 async def test_multipart_asset_and_pdf(harness, settings):
     requests = []
-    server, _ = harness(lambda r: requests.append(r) or httpx.Response(200, json=[]))
+    digest = hashlib.sha256(b"zip data").hexdigest()
+    server, _ = harness(
+        lambda r: requests.append(r) or httpx.Response(200, json=[{"hash": digest}])
+    )
     (settings.workspace / "challenge.zip").write_bytes(b"zip data")
     (settings.workspace / "writeup.pdf").write_bytes(b"%PDF-1.7 test")
     await server.call_tool("admin_upload_file", {"path": "challenge.zip"})

@@ -10,6 +10,22 @@ def challenge_path(game_id: int, challenge_id: int | None = None):
     return f"{path}/{challenge_id}" if challenge_id is not None else path
 
 
+async def update_challenge(client, path, configuration, current=None):
+    """Choose the port name from the server's own edit model, before a single PUT."""
+    body = configuration.payload()
+    if body.keys() & {"exposePort", "networkMode", "deadlineUtc"}:
+        if current is None:
+            current = await client.request("admin", "GET", path)
+        if "containerExposePort" in current and "exposePort" not in current:
+            if body.get("networkMode") is not None:
+                raise GZCTFError("This server does not support networkMode")
+            if "deadlineUtc" in body and "deadlineUtc" not in current:
+                raise GZCTFError("This server does not support deadlineUtc")
+            if "exposePort" in body:
+                body["containerExposePort"] = body.pop("exposePort")
+    return await client.request("admin", "PUT", path, json=body)
+
+
 def same_attachment(current, desired):
     current = current or {}
     kind = current.get("type", "None")
@@ -189,7 +205,7 @@ async def deploy(
             record("created", challenge_id)
         path = challenge_path(game_id, challenge_id)
         stage = "configure"
-        await client.request("admin", "PUT", path, json=manifest.configuration.payload())
+        await update_challenge(client, path, manifest.configuration, current)
         stage = "attachment"
         if manifest.attachment_path:
             from .models import Attachment

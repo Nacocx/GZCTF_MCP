@@ -6,7 +6,7 @@ import mimetypes
 import os
 import re
 from collections import Counter, defaultdict
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -18,9 +18,10 @@ from .config import Settings
 class GZCTFError(RuntimeError):
     """Sanitized operational error safe for MCP output."""
 
-    def __init__(self, message, *, http_status=None):
+    def __init__(self, message, *, http_status=None, html_response=False):
         super().__init__(message)
         self.http_status = http_status
+        self.html_response = html_response
 
 
 def normalize_cookie(value):
@@ -118,6 +119,18 @@ class Client:
                 if not getattr(self.settings, f"{role}_username"):
                     self.session(role)  # reports missing configuration
                 await self.login(role)
+
+    def read_role(self, role):
+        """Select an identity before public reads. Never retry an auth failure as anonymous."""
+        if role != "auto":
+            return role
+        if (
+            self.settings.player_cookie
+            or "player" in self.authenticated
+            or (self.settings.player_username and self.settings.player_password)
+        ):
+            return "player"
+        return "public"
 
     async def encrypt(self, value):
         from cryptography.hazmat.primitives.asymmetric.x25519 import (
@@ -275,7 +288,8 @@ class Client:
             return response.json()
         except ValueError:
             raise GZCTFError(
-                "Expected JSON from GZCTF; check origin, proxy, and server version"
+                "Expected JSON from GZCTF; check origin, proxy, and server version",
+                html_response=response.headers.get("content-type", "").startswith("text/html"),
             ) from None
 
     async def multipart(self, role, method, endpoint, path, max_bytes=None):
@@ -297,37 +311,59 @@ class Client:
             )
 
     async def upload(self, path: str, *, writeup_game: int | None = None):
+        if writeup_game is None:
+            return await self.upload_assets([path])
         file = self.local_file(path)
-        if writeup_game is not None and (
-            file.suffix != ".pdf" or file.stat().st_size > 20 * 1024 * 1024
-        ):
+        if file.suffix != ".pdf" or file.stat().st_size > 20 * 1024 * 1024:
             raise GZCTFError("Writeup must be a .pdf file no larger than 20 MiB")
-        role = "player" if writeup_game else "admin"
-        endpoint = f"/api/game/{writeup_game}/Writeup" if writeup_game else "/api/assets"
-        async with AsyncExitStack() as stack:
-            stream = stack.enter_context(file.open("rb"))
-            result = await self.request(
-                role,
+        with file.open("rb") as stream:
+            return await self.request(
+                "player",
                 "POST",
-                endpoint,
-                files={
-                    "file" if writeup_game else "files": (
-                        file.name,
-                        stream,
-                        "application/pdf" if writeup_game else "application/octet-stream",
-                    )
-                },
+                f"/api/game/{writeup_game}/Writeup",
+                files={"file": (file.name, stream, "application/pdf")},
             )
-            if writeup_game is None and isinstance(result, list):
+
+    async def upload_assets(self, paths: list[str], filename: str | None = None):
+        if not paths:
+            raise GZCTFError("Provide one or more workspace files")
+        if filename is not None and (
+            not filename.strip()
+            or filename in (".", "..")
+            or re.search(r"[/\\?#\x00-\x1f\x7f]", filename)
+        ):
+            raise GZCTFError("filename must be a simple file name")
+        files = [self.local_file(path) for path in paths]
+        with ExitStack() as stack:
+            streams = [stack.enter_context(file.open("rb")) for file in files]
+            expected = []
+            for stream in streams:
+                expected.append(hashlib.file_digest(stream, "sha256").hexdigest())
                 stream.seek(0)
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
-                if (
-                    len(result) == 1
-                    and isinstance(result[0], dict)
-                    and result[0].get("hash") == digest
-                ):
-                    self.upload_references[digest] += 1
-            return result
+            result = await self.request(
+                "admin",
+                "POST",
+                "/api/assets",
+                params={"filename": filename} if filename is not None else None,
+                files=[
+                    ("files", (file.name, stream, "application/octet-stream"))
+                    for file, stream in zip(files, streams, strict=True)
+                ],
+            )
+        if (
+            not isinstance(result, list)
+            or len(result) != len(expected)
+            or any(
+                not isinstance(item, dict) or item.get("hash") != digest
+                for item, digest in zip(result, expected)
+            )
+        ):
+            raise GZCTFError(
+                "Upload response count or SHA256 mismatch. No references credited; "
+                "inspect admin_files before retrying."
+            )
+        self.upload_references.update(expected)
+        return result
 
     async def download(self, asset_path: str, filename: str, role="public"):
         decoded = unquote(asset_path)

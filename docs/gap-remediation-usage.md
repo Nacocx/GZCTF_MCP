@@ -2,11 +2,19 @@
 
 ## 认证
 
+`connection_info` 离线返回 `mcpVersion`。部署端可填写 `GZCTF_PLATFORM_VERSION` 和 `GZCTF_SOURCE_COMMIT`，分别对应 `platformVersion` 和 `sourceCommit`，未配置时为 null。Docker 验收脚本从容器版本文件和镜像标签写入这两项。兼容逻辑直接读取 API 返回的字段。
+
+`list_games`、`get_game`、`notices`、`scoreboard`、`platform_config` 默认使用 `role="auto"`。已有选手会话、Cookie 或完整账密时使用选手身份，其余情况匿名。可传 `role="public"` 强制匿名，或传 `role="player"` 要求选手身份。`platform_config` 也接受 `admin`。已选择身份后遇到认证错误直接返回错误。比赛列表每页上限为公开 50 条、管理 100 条。
+
 `.env.example` 新增 `GZCTF_ADMIN_USERNAME/PASSWORD`、`GZCTF_PLAYER_USERNAME/PASSWORD`。密码只放本地环境。没有 Cookie 时首次请求会尝试一次账密登录；Cookie 过期不会重放写请求，先调用 `auth_login(role)` 再核对上次操作结果。Cookie 支持原始 Token、完整头值或 `Cookie:` 前缀，分块 Cookie 必须提供完整头。
 
 `auth_requirements` 读取公开配置与验证码类型；非 None 时传入站点认可的 `challenge` 结果。`auth_pow_challenge` 只领取谜题，不绕过或代替验证码验证。`auth_logout` 清除当前内存会话；环境账密仍存在时后续请求可再次自动登录。密码与 Flag 按当前公开密钥采用官方 X25519 + SHA256 + AES-GCM 协议；公钥异常时停止，不降级发送明文。
 
 ## 题目配置及附件
+
+`admin_upload_file` 的 `path` 和 `paths` 二选一。例如 `{"paths":["a.zip","b.zip"],"filename":"task.zip"}` 将两份文件放在同一个请求中，统一使用 task.zip。省略 `filename` 时各用原文件名。平台按哈希保存文件名，为相同内容指定新名称也可能更新已有文件记录。返回列表按上传顺序核对 SHA256，数量或内容不符时整批不登记引用。先用 `admin_files` 核对服务端状态再决定下一步。
+
+旧版平台的容器端口仍使用 MCP 参数 `exposePort`。客户端按题目编辑详情选择发送 `exposePort` 或 `containerExposePort`。对缺少网络模式或截止时间支持的旧模型，配置阶段会提示不支持。新题如已创建，可用返回的 `challengeId` 恢复。
 
 题面、提示、分值、难度、最低分比例、三血开关等仍由 `ChallengeUpdate` 配置；初始分非负、难度为有限正数、最低分比例在 0–1。截止时间必须有时区。清空调用：
 
@@ -28,6 +36,10 @@
 
 ## 分组和审核
 
+1. 用 `join_check` 核对开放分组。`joinableDivisions` 非空时指定 `division_name` 或 `division_id`，为空时可不指定。旧版名称分组返回 `legacy=true` 和 `divisionNames`，报名用 `division_name`。
+2. 调用 `admin_participations(game_id=1)` 获取参与记录 ID。同一 MCP 会话中，可直接调用 `admin_review_participation(participation_id=8,status="Accepted")`。跨会话时补充 `game_id=1`，审核前重新获取当前组别，成功后读回校验。没有比赛信息且无法判断原组时，工具停止写入。
+3. 指定 `division_id` 可以改组。纯名称分组版本支持创建、列出、按名称报名和保组审核，不支持按 ID 改组或设置分组权限。使用 ID 的版本在 `Rejected` 时清除分组。旧式直接传目标组或拒绝报名的调用仍可省略比赛信息，此时只执行一次 PUT，建议通过 `admin_participations` 核对。
+
 用 `admin_list_divisions` 查看，`admin_save_division` 创建/更新，`admin_delete_division` 删除。保存时必须明确名称，避免上游默认空字符串改名。权限使用名称列表：`JoinGame`、`RankOverall`、`RequireReview`、`ViewChallenge`、`SubmitFlags`、`GetScore`、`GetBlood`、`AffectDynamicScore`、`All`。空列表表示全部禁止，All 包含 RequireReview；遗漏 defaultPermissions 则使用平台默认。
 
 ```json
@@ -41,7 +53,7 @@
 }
 ```
 
-`challengeConfigs` 是完整替换列表；更新时省略则保留，`[]` 清除覆盖。邀请码更新传空字符串清除，null/省略保留。报名可使用 `join_game(...,division_name="Player",invite_code=...)`；名称必须唯一，多个组不会自动挑选，名称与 ID 同时填写必须一致。工具读回最终 status，仅 Accepted 表示通过；Pending 仍需 `admin_participations` 取得参与记录 ID，然后 `admin_review_participation` 审核。队伍 ID 与参与记录 ID 不能混用。平台仅允许 Pending/Rejected 的参赛成员退赛，工具不会改变此规则。
+`challengeConfigs` 是完整替换列表，更新时省略则保留，`[]` 清除覆盖。邀请码更新传空字符串清除，null 或省略保留。报名示例为 `join_game(game_id=1,team_id=2,division_name="Player",invite_code="...")`。名称必须唯一，名称与 ID 同时填写时必须一致。仅 Accepted 表示通过。平台仅允许 Pending 或 Rejected 的参赛成员退赛。
 
 ## 比赛、队伍和赛务管理
 

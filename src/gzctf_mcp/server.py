@@ -8,10 +8,11 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field, ValidationError
 
+from . import __version__
 from .batch import register_batch
 from .client import Client, GZCTFError
 from .config import Settings
-from .management import join, register_management
+from .management import join, register_management, registration_check
 from .models import (
     Attachment,
     ChallengeCreate,
@@ -22,10 +23,10 @@ from .models import (
     Id,
 )
 from .proxy import ProxyManager
-from .workflow import challenge_path, deploy, set_attachment
+from .workflow import challenge_path, deploy, set_attachment, update_challenge
 
-Count = Annotated[int, Field(ge=1, le=50)]
 Skip = Annotated[int, Field(ge=0)]
+ReadRole = Literal["auto", "public", "player"]
 
 
 def create_server(settings: Settings | None = None, client: Client | None = None):
@@ -87,7 +88,10 @@ def create_server(settings: Settings | None = None, client: Client | None = None
             "playerConfigured": bool(settings.player_cookie or settings.player_username),
             "wsrxBinary": settings.wsrx_binary,
             "maxTunnels": settings.max_tunnels,
-            "sourceCommit": "cc12f65fe9cd9eb2a94ccfcb3604a81e394e0296",
+            "mcpVersion": __version__,
+            "platformVersion": settings.platform_version,
+            "sourceCommit": settings.source_commit,
+            "versionSource": "configuration" if settings.platform_version else None,
         }
 
     @tool(read=True)
@@ -124,18 +128,20 @@ def create_server(settings: Settings | None = None, client: Client | None = None
         return await api.logout(role)
 
     @tool(read=True)
-    async def list_games(count: Count = 10, skip: Skip = 0) -> dict[str, Any]:
-        """List visible competitions using the player session."""
+    async def list_games(
+        count: Annotated[int, Field(ge=1, le=50)] = 10, skip: Skip = 0, role: ReadRole = "auto"
+    ) -> dict[str, Any]:
+        """List visible competitions. Auto uses a configured player or reads anonymously."""
         return {
             "data": await api.request(
-                "player", "GET", "/api/game", params={"count": count, "skip": skip}
+                api.read_role(role), "GET", "/api/game", params={"count": count, "skip": skip}
             )
         }
 
     @tool(read=True)
-    async def get_game(game_id: Id) -> dict[str, Any]:
-        """Read game details and participation requirements."""
-        return {"data": await api.request("player", "GET", f"/api/game/{game_id}")}
+    async def get_game(game_id: Id, role: ReadRole = "auto") -> dict[str, Any]:
+        """Read game details. Auto includes participation status when a player is configured."""
+        return {"data": await api.request(api.read_role(role), "GET", f"/api/game/{game_id}")}
 
     @tool(read=True)
     async def list_teams() -> dict[str, Any]:
@@ -145,7 +151,7 @@ def create_server(settings: Settings | None = None, client: Client | None = None
     @tool(read=True)
     async def join_check(game_id: Id) -> dict[str, Any]:
         """Read available teams/divisions and registration conditions before joining."""
-        return {"data": await api.request("player", "GET", f"/api/game/{game_id}/Check")}
+        return {"data": await registration_check(api, game_id)}
 
     @tool()
     async def join_game(
@@ -173,20 +179,23 @@ def create_server(settings: Settings | None = None, client: Client | None = None
         }
 
     @tool(read=True)
-    async def scoreboard(game_id: Id) -> dict[str, Any]:
+    async def scoreboard(game_id: Id, role: ReadRole = "auto") -> dict[str, Any]:
         """Read the competition scoreboard."""
-        return {"data": await api.request("player", "GET", f"/api/game/{game_id}/Scoreboard")}
+        return {
+            "data": await api.request(api.read_role(role), "GET", f"/api/game/{game_id}/Scoreboard")
+        }
 
     @tool(read=True)
     async def notices(
         game_id: Id,
         count: Annotated[int, Field(ge=1, le=100)] = 100,
         skip: Annotated[int, Field(ge=0, le=300)] = 0,
+        role: ReadRole = "auto",
     ) -> dict[str, Any]:
         """Read competition announcements."""
         return {
             "data": await api.request(
-                "player",
+                api.read_role(role),
                 "GET",
                 f"/api/game/{game_id}/Notices",
                 params={"count": count, "skip": skip},
@@ -258,7 +267,9 @@ def create_server(settings: Settings | None = None, client: Client | None = None
         return {"data": await api.upload(path, writeup_game=game_id)}
 
     @tool(read=True)
-    async def admin_list_games(count: Count = 10, skip: Skip = 0) -> dict[str, Any]:
+    async def admin_list_games(
+        count: Annotated[int, Field(ge=1, le=100)] = 10, skip: Skip = 0
+    ) -> dict[str, Any]:
         """List competitions including hidden ones with the organizer session."""
         return {
             "data": await api.request(
@@ -307,21 +318,25 @@ def create_server(settings: Settings | None = None, client: Client | None = None
         game_id: Id, challenge_id: Id, configuration: ChallengeUpdate
     ) -> dict[str, Any]:
         """Update specified fields only. isEnabled publishes/disables; disabling stops all containers."""
-        data = await api.request(
-            "admin", "PUT", challenge_path(game_id, challenge_id), json=configuration.payload()
-        )
+        data = await update_challenge(api, challenge_path(game_id, challenge_id), configuration)
         if configuration.is_enabled is False:
             await proxies.close_for(game_id, challenge_id)
         return {"data": data}
 
     @tool()
-    async def admin_upload_file(path: str) -> dict[str, Any]:
-        """Upload a workspace file; grants one attachment reference in this MCP session.
+    async def admin_upload_file(
+        path: str | None = None,
+        paths: Annotated[list[str], Field(min_length=1)] | None = None,
+        filename: str | None = None,
+    ) -> dict[str, Any]:
+        """Provide path or paths. Optional filename applies to all files in one multipart upload.
 
-        Upload once per new binding, even for identical content. After restart use a local path
-        or upload again; a fileHash alone does not prove an unused reference.
+        Each confirmed file grants one new binding, even for identical content. References
+        last for this session only. Inspect admin_files if the upload result is uncertain.
         """
-        return {"data": await api.upload(path)}
+        if (path is None) == (paths is None):
+            raise GZCTFError("Provide exactly one of path or paths")
+        return {"data": await api.upload_assets([path] if path is not None else paths, filename)}
 
     @tool(destructive=True)
     async def admin_set_attachment(
@@ -414,9 +429,11 @@ def create_server(settings: Settings | None = None, client: Client | None = None
         return await deploy(api, game_id, manifest, dry_run, challenge_id)
 
     @tool(read=True)
-    async def platform_config(role: Literal["admin", "player"] = "player") -> dict[str, Any]:
-        """Read platform portMapping and container lifetime/renewal settings with the chosen session."""
-        return {"data": await proxies.platform_config(role)}
+    async def platform_config(
+        role: Literal["auto", "public", "admin", "player"] = "auto",
+    ) -> dict[str, Any]:
+        """Read port mapping and container lifetime settings. Auto works without a session."""
+        return {"data": await proxies.platform_config(api.read_role(role))}
 
     @tool()
     async def proxy_open(

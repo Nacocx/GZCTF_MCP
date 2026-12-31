@@ -1,0 +1,97 @@
+{
+  "results": [
+    {
+      "origin": "http://127.0.0.1:18083",
+      "version": "1.10.2.0",
+      "sourceCommit": "8c5db83065bf3307be5da73ddabb43565651e04d",
+      "image": "gztime/gzctf@sha256:1014e21d6a76b6c75737877c22caf535c0f731a74ff1c9a65a98073f70ab7897",
+      "mcpVersion": "0.3.2",
+      "transport": "stdio",
+      "tools": 73,
+      "startedAt": "2026-12-31T09:21:33.939698+00:00",
+      "checks": [
+        "stdio_handshake_version_encrypted_login_both_roles",
+        "admin_100_public_50_anonymous_game_notices_scoreboard_config",
+        "named_join_pending_approval_preserves_division_and_public_isolation",
+        "no_joinable_divisions_ungrouped_join",
+        "multi_single_upload_override_three_bindings_and_anonymous_download",
+        "encrypted_submit_wrong_and_accepted",
+        "deploy_and_edit_port_exposePort",
+        "admin_test_container_start_loopback_http_injection_stop",
+        "container_action_start_loopback_http_injection_stop",
+        "cleanup_verified"
+      ],
+      "completed": true,
+      "captchaParams": true,
+      "portMapping": "PlatformProxy",
+      "wsrxVersion": "wsrx 0.6.2",
+      "afterCleanup": {
+        "games": 0,
+        "playerTeams": 0,
+        "instances": 0,
+        "files": 0
+      },
+      "finishedAt": "2026-12-31T09:22:00.443985+00:00"
+    },
+    {
+      "origin": "http://127.0.0.1:18084",
+      "version": "1.9.0.0",
+      "sourceCommit": "72ac811097b1b64eb5484f09bbcd4451aba60cc0",
+      "image": "gztime/gzctf@sha256:a87b286f0807cf29d04305a5e2e9b1f8dc0bb660ff98d3e1bf7e032bc969e2fc",
+      "mcpVersion": "0.3.2",
+      "transport": "stdio",
+      "tools": 73,
+      "startedAt": "2026-12-31T09:22:27.380279+00:00",
+      "checks": [
+        "stdio_handshake_version_encrypted_login_both_roles",
+        "admin_100_public_50_anonymous_game_notices_scoreboard_config",
+        "named_join_pending_approval_preserves_division_and_public_isolation",
+        "no_joinable_divisions_ungrouped_join",
+        "multi_single_upload_override_three_bindings_and_anonymous_download",
+        "encrypted_submit_wrong_and_accepted",
+        "deploy_and_edit_port_exposePort",
+        "cleanup_verified"
+      ],
+      "completed": true,
+      "captchaParams": false,
+      "portMapping": "PlatformProxy",
+      "afterCleanup": {
+        "games": 0,
+        "playerTeams": 0,
+        "instances": 0,
+        "files": 0
+      },
+      "finishedAt": "2026-12-31T09:22:30.679174+00:00"
+    },
+    {
+      "origin": "http://127.0.0.1:18085",
+      "version": "1.6.0.0",
+      "sourceCommit": "b58ce710987b2e6a48c8bc7f1a220fa1557f0508",
+      "image": "gztime/gzctf@sha256:6d52818ff64cd2f8f36bf49fdc5bd8f81ece4726d727c2110deb226d5ca1acfc",
+      "mcpVersion": "0.3.2",
+      "transport": "stdio",
+      "tools": 73,
+      "startedAt": "2026-12-31T09:22:15.666836+00:00",
+      "checks": [
+        "stdio_handshake_version_encrypted_login_both_roles",
+        "admin_100_public_50_anonymous_game_notices_scoreboard_config",
+        "named_join_pending_approval_preserves_division_and_public_isolation",
+        "legacy_join_without_check_route",
+        "multi_single_upload_override_three_bindings_and_anonymous_download",
+        "encrypted_submit_wrong_and_accepted",
+        "deploy_and_edit_port_containerExposePort",
+        "cleanup_verified"
+      ],
+      "completed": true,
+      "captchaParams": false,
+      "portMapping": "PlatformProxy",
+      "afterCleanup": {
+        "games": 0,
+        "playerTeams": 0,
+        "instances": 0,
+        "files": 0
+      },
+      "finishedAt": "2026-12-31T09:22:17.961384+00:00"
+    }
+  ]
+}

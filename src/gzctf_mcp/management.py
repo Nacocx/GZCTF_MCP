@@ -21,9 +21,34 @@ def wire_value(value):
     return value
 
 
-async def join(api, game_id, team_id, division_id=None, invite_code=None, division_name=None):
-    game = await api.request("player", "GET", f"/api/game/{game_id}")
+async def registration_check(api, game_id, game=None):
+    if game is None:
+        game = await api.request("player", "GET", f"/api/game/{game_id}")
     divisions = game.get("divisions") or []
+    # Pre-1.7 has names on the game and no Check route.
+    if divisions and all(isinstance(d, str) for d in divisions):
+        return {"divisionNames": divisions, "legacy": True}
+    if not all(isinstance(d, dict) and "id" in d for d in divisions):
+        raise GZCTFError("Unknown division format; inspect get_game")
+    try:
+        return await api.request("player", "GET", f"/api/game/{game_id}/Check")
+    except GZCTFError as error:
+        # Old instances may serve their HTML index for an unknown GET.
+        if divisions or not (error.http_status in (404, 405) or error.html_response):
+            raise
+        return {"divisionNames": [], "legacy": True}
+
+
+def join_division(divisions, check, division_id, division_name):
+    if check.get("legacy"):
+        if division_id is not None:
+            raise GZCTFError("This game uses division_name instead of a numeric ID")
+        if divisions and division_name is None:
+            raise GZCTFError("Choose an explicit division name before registration")
+        if division_name is not None and divisions.count(division_name) != 1:
+            raise GZCTFError("Division name must identify exactly one division; inspect get_game")
+        return {"division": division_name} if division_name is not None else {}
+
     if division_name is not None:
         matches = [d for d in divisions if d["name"] == division_name]
         if len(matches) != 1:
@@ -31,19 +56,25 @@ async def join(api, game_id, team_id, division_id=None, invite_code=None, divisi
         if division_id is not None and division_id != matches[0]["id"]:
             raise GZCTFError("Division name and ID disagree")
         division_id = matches[0]["id"]
-    if divisions and division_id is None:
+    available = check.get("joinableDivisions")
+    if (available if available is not None else divisions) and division_id is None:
         raise GZCTFError("Choose an explicit division ID or name before registration")
     if division_id is not None and division_id not in [d["id"] for d in divisions]:
         raise GZCTFError("Division does not belong to this game")
-    check = await api.request("player", "GET", f"/api/game/{game_id}/Check")
-    available = check.get("joinableDivisions")
     if available is not None and division_id is not None and division_id not in available:
         raise GZCTFError("Chosen division is not joinable; inspect registration status")
+    return {"divisionId": division_id}
+
+
+async def join(api, game_id, team_id, division_id=None, invite_code=None, division_name=None):
+    game = await api.request("player", "GET", f"/api/game/{game_id}")
+    check = await registration_check(api, game_id, game)
+    division = join_division(game.get("divisions") or [], check, division_id, division_name)
     await api.request(
         "player",
         "POST",
         f"/api/game/{game_id}",
-        json={"teamId": team_id, "divisionId": division_id, "inviteCode": invite_code},
+        json={"teamId": team_id, "inviteCode": invite_code, **division},
     )
     final = await api.request("player", "GET", f"/api/game/{game_id}")
     return {
@@ -55,9 +86,22 @@ async def join(api, game_id, team_id, division_id=None, invite_code=None, divisi
 
 
 def register_management(tool, api, proxies):
+    # Only cache the lookup key. Re-read the mutable division on every review.
+    participation_games = {}
+
+    async def get_participation(game_id, participation_id):
+        rows = await api.request("admin", "GET", f"/api/game/{game_id}/Participations")
+        matches = [row for row in rows if row["id"] == participation_id]
+        if len(matches) != 1:
+            raise GZCTFError("Participation not found in this game; inspect admin_participations")
+        return matches[0]
+
     @tool(read=True)
     async def admin_list_divisions(game_id: Id) -> dict[str, Any]:
         """Read division settings including permissions and per-challenge overrides."""
+        game = await api.request("admin", "GET", f"/api/edit/Games/{game_id}")
+        if "divisions" in game:
+            return {"data": [{"name": name} for name in game["divisions"] or []], "legacy": True}
         return {"data": await api.request("admin", "GET", f"/api/edit/Games/{game_id}/Divisions")}
 
     @tool(destructive=True)
@@ -68,8 +112,24 @@ def register_management(tool, api, proxies):
 
         challengeConfigs replaces the complete override list; omit to preserve on update.
         Empty inviteCode clears it; null/omitted preserves it on update.
+        On legacy name-only servers only creation with a name is available.
         """
-        path = f"/api/edit/Games/{game_id}/Divisions"
+        game_path = f"/api/edit/Games/{game_id}"
+        async with api.game_locks[game_id]:
+            game = await api.request("admin", "GET", game_path)
+            if "divisions" in game:
+                if division_id or division.model_fields_set != {"name"}:
+                    raise GZCTFError("This server supports division names only")
+                names = game["divisions"] or []
+                if division.name in names:
+                    raise GZCTFError("Division name already exists")
+                game["divisions"] = [*names, division.name]
+                await api.request("admin", "PUT", game_path, json=game)
+                final = await api.request("admin", "GET", game_path)
+                if set(final.get("divisions") or []) != set(game["divisions"]):
+                    raise GZCTFError("Division readback differs; inspect admin_list_divisions")
+                return {"data": {"name": division.name}, "legacy": True}
+        path = game_path + "/Divisions"
         if division_id:
             path += f"/{division_id}"
         return {
@@ -90,23 +150,60 @@ def register_management(tool, api, proxies):
     @tool(read=True)
     async def admin_participations(game_id: Id) -> dict[str, Any]:
         """List registration IDs, assigned divisions and approval states."""
-        return {"data": await api.request("admin", "GET", f"/api/game/{game_id}/Participations")}
+        rows = await api.request("admin", "GET", f"/api/game/{game_id}/Participations")
+        participation_games.update((row["id"], game_id) for row in rows)
+        return {"data": rows}
 
     @tool(destructive=True)
     async def admin_review_participation(
         participation_id: Id,
         status: Literal["Pending", "Accepted", "Rejected", "Suspended"],
         division_id: Id | None = None,
+        game_id: Id | None = None,
     ) -> dict[str, Any]:
-        """Review registration, optionally assign a division. Uses participation ID, not team ID."""
-        body = {"status": status}
-        if division_id is not None:
-            body["divisionId"] = division_id
-        return {
-            "data": await api.request(
-                "admin", "PUT", f"/api/admin/Participation/{participation_id}", json=body
-            )
-        }
+        """Review a registration. Pass game_id or list admin_participations first to keep its group.
+
+        On ID-based servers rejection clears the group. Set division_id to reassign on approval.
+        """
+        game_id = game_id or participation_games.get(participation_id)
+        path = f"/api/admin/Participation/{participation_id}"
+        if status == "Rejected" and division_id is not None:
+            raise GZCTFError("Rejection clears the division; omit division_id")
+        if game_id is None:
+            # Preserve old calls with an explicit target or an intentionally clearing status.
+            if division_id is None and status != "Rejected":
+                raise GZCTFError(
+                    "Provide game_id or call admin_participations first to preserve the division"
+                )
+            body = {"status": status}
+            if division_id is not None:
+                body["divisionId"] = division_id
+            return {"data": await api.request("admin", "PUT", path, json=body)}
+
+        async with api.game_locks[game_id]:
+            current = await get_participation(game_id, participation_id)
+            if "divisionId" in current:
+                field = "divisionId"
+                target = current[field] if division_id is None else division_id
+                if status == "Rejected":
+                    target = None
+                if division_id is not None and target != current[field]:
+                    groups = await api.request(
+                        "admin", "GET", f"/api/edit/Games/{game_id}/Divisions"
+                    )
+                    if not any(d["id"] == target for d in groups):
+                        raise GZCTFError("Division does not belong to this game")
+            elif "division" in current and division_id is None:
+                field, target = "division", current["division"]
+            else:
+                raise GZCTFError("Cannot determine division format; inspect admin_participations")
+            data = await api.request("admin", "PUT", path, json={"status": status, field: target})
+            final = await get_participation(game_id, participation_id)
+            if final.get("status") != status or field not in final or final[field] != target:
+                raise GZCTFError(
+                    "Review readback differs; inspect admin_participations before retrying"
+                )
+            return {"data": data, "status": status, field: target}
 
     @tool(destructive=True)
     async def admin_update_game(game_id: Id, patch: GamePatch) -> dict[str, Any]:
