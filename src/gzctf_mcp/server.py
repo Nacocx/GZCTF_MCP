@@ -144,7 +144,10 @@ def create_server(
         base_url: Annotated[
             str,
             Field(
-                description="User-specified site origin with optional port. Use HTTPS except for local testing. Omit paths and credentials."
+                description=(
+                    "User-specified HTTP or HTTPS origin with optional port. Omit paths and "
+                    "credentials. Prefer HTTPS because HTTP exposes session cookies in transit."
+                )
             ),
         ],
         name: Annotated[

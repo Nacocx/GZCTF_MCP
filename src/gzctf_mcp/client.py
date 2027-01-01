@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 import httpx
 
-from .config import AUTH_TRANSPORT_ERROR, Settings, allows_auth, transport_url
+from .config import Settings, is_loopback_http, transport_url
 from .private_files import download_file
 
 
@@ -25,13 +25,8 @@ class GZCTFError(RuntimeError):
         self.html_response = html_response
 
 
-async def _authenticated_request(request: httpx.Request):
-    if not allows_auth(request.url):
-        raise GZCTFError(AUTH_TRANSPORT_ERROR)
-
-
 async def _anonymous_request(request: httpx.Request):
-    if not allows_auth(request.url):
+    if request.url.scheme == "http" and not is_loopback_http(request.url):
         # A public HTTP endpoint may set cookies on an earlier response.
         request.headers.pop("cookie", None)
         request.headers.pop("authorization", None)
@@ -50,22 +45,28 @@ def normalize_cookie(value):
 
 class Client:
     def __init__(self, settings: Settings, transport=None):
-        settings.validate_credentials()
         self.settings = settings
         endpoint = transport_url(settings.base_url)
-        # Local HTTP must not be forwarded to a proxy supplied by the environment.
+        origin = (endpoint.scheme, endpoint.host, endpoint.port)
+
+        async def require_same_origin(request: httpx.Request):
+            # Explicit HTTP sites are supported. A session must never change origin.
+            url = request.url
+            if url.userinfo or (url.scheme, url.host, url.port) != origin:
+                raise GZCTFError("Authenticated requests must stay on the configured site")
+
         options = {
             "base_url": endpoint,
             "timeout": settings.timeout,
             "follow_redirects": False,
             "transport": transport,
-            "trust_env": endpoint.scheme == "https" or not allows_auth(endpoint),
+            "trust_env": not is_loopback_http(endpoint),
         }
         self.sessions = {
             role: httpx.AsyncClient(
                 **options,
                 headers={"Cookie": normalize_cookie(cookie)} if cookie else {},
-                event_hooks={"request": [_authenticated_request]},
+                event_hooks={"request": [require_same_origin]},
             )
             for role, cookie in [
                 ("admin", settings.admin_cookie),
@@ -158,8 +159,6 @@ class Client:
         return self.sessions[role]
 
     async def ensure_auth(self, role):
-        if not allows_auth(self.sessions[role].base_url):
-            raise GZCTFError(AUTH_TRANSPORT_ERROR)
         if getattr(self.settings, f"{role}_cookie") or role in self.authenticated:
             return
         async with self.auth_locks[role]:
@@ -208,8 +207,6 @@ class Client:
             ) from None
 
     async def login(self, role, challenge=None):
-        if not allows_auth(self.sessions[role].base_url):
-            raise GZCTFError(AUTH_TRANSPORT_ERROR)
         username = getattr(self.settings, f"{role}_username")
         password = getattr(self.settings, f"{role}_password")
         if not username or not password:

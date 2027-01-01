@@ -53,7 +53,7 @@ uvx gzctf-mcp-nax
 
 新凭据验证通过后才切换。各站点的管理员和选手会话互相独立。写操作前先用 `connection_info` 核对站点，必要时用 `check_session` 验证身份。进程退出后，运行时添加的站点和会话随之清除。
 
-**0.4.1 起，远程登录和已认证请求必须使用 HTTPS。** 非回环 HTTP 站点仅支持匿名访问。启动配置和 `site_connect` 遵循相同规则。本地开发可用 HTTP 回环地址，`http://localhost:8080` 固定连接 `127.0.0.1`，仅监听 IPv6 时请用 `http://[::1]:8080`。
+0.5.1 起，启动配置和 `site_connect` 均支持通过 HTTP 或 HTTPS 登录比赛平台。**HTTP 会明文传输会话 Cookie，建议优先使用 HTTPS。** 题目容器可以使用不同的协议。本地开发时，`http://localhost:8080` 固定连接 `127.0.0.1`，仅监听 IPv6 时请用 `http://[::1]:8080`。
 
 **聊天记录和客户端工具日志可能保存输入。** 只使用自己有权访问的站点和身份。请通过客户端的私密输入功能或 [本地配置模板](https://github.com/Nacocx/GZCTF_MCP/blob/main/.env.example) 提供凭据。详见 [运行时登录与切站](https://github.com/Nacocx/GZCTF_MCP/blob/main/docs/uvx-stdio.md)。
 
@@ -79,7 +79,7 @@ uvx gzctf-mcp-nax --env-file /absolute/path/to/gzctf.env
 
 | 变量 | 说明 | 默认值 / 约束 |
 | --- | --- | --- |
-| `GZCTF_BASE_URL` | 站点根地址，仅含协议、主机和可选端口 | 默认 `http://localhost:8080`，远程认证须用 HTTPS |
+| `GZCTF_BASE_URL` | 站点根地址，仅含协议、主机和可选端口 | 默认 `http://localhost:8080`，支持 HTTP 和 HTTPS |
 | `GZCTF_WORKSPACE` | 存放清单、附件、下载和导出文件的现有目录 | 默认当前工作目录。批量部署请选用独立的项目目录 |
 | `GZCTF_ADMIN_COOKIE` | 管理员完整 `Cookie` 请求头或 `GZCTF_Token` | 管理端接口仅接受 Cookie，不接受 API Token |
 | `GZCTF_PLAYER_COOKIE` | 选手完整 `Cookie` 请求头或 `GZCTF_Token` | 按需配置 |

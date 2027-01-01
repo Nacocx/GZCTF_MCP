@@ -2,7 +2,7 @@
 
 ## 认证
 
-0.4.0 起可通过 [site_connect](uvx-stdio.md) 在进程内接入多个站点。0.4.1 起仅本机回环地址允许通过 HTTP 登录，远程认证须使用 HTTPS。用 `site_switch` 按别名或地址切换，等待切换成功后再调用业务工具。运行时登录过期后重新调用 `site_connect`。
+0.4.0 起可通过 [site_connect](uvx-stdio.md) 在进程内接入多个站点。0.5.1 起，HTTP 和 HTTPS 站点均支持登录。HTTP 缺少传输加密，建议优先使用 HTTPS。用 `site_switch` 按别名或地址切换，等待切换成功后再调用业务工具。运行时登录过期后重新调用 `site_connect`。
 
 `connection_info` 离线返回 `mcpVersion`。部署端可填写 `GZCTF_PLATFORM_VERSION` 和 `GZCTF_SOURCE_COMMIT`，分别对应 `platformVersion` 和 `sourceCommit`，未配置时为 null。Docker 验收脚本从容器版本文件和镜像标签写入这两项。兼容逻辑直接读取 API 返回的字段。
 

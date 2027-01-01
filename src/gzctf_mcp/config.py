@@ -8,8 +8,6 @@ from urllib.parse import urlsplit
 import httpx
 from dotenv import load_dotenv
 
-AUTH_TRANSPORT_ERROR = "Use HTTPS for credentials and authenticated requests outside loopback"
-
 
 def normalize_origin(value: str) -> str:
     value = value.strip()
@@ -39,9 +37,8 @@ def transport_url(origin: str) -> httpx.URL:
     return url
 
 
-def allows_auth(url: httpx.URL) -> bool:
-    if url.scheme == "https":
-        return True
+def is_loopback_http(url: httpx.URL) -> bool:
+    """Keep local HTTP off environment proxies, including the pinned localhost address."""
     try:
         return url.scheme == "http" and ip_address(url.host).is_loopback
     except ValueError:
@@ -77,7 +74,6 @@ class Settings:
 
     def __post_init__(self):
         self.base_url = normalize_origin(self.base_url)
-        self.validate_credentials()
         if self.timeout <= 0 or self.max_file_bytes <= 0:
             raise ValueError("Timeout and file size limit must be positive")
         if not 1 <= self.max_tunnels <= 32:
@@ -91,14 +87,6 @@ class Settings:
         self.workspace = self.workspace.expanduser().resolve(strict=True)
         if not self.workspace.is_dir():
             raise ValueError("GZCTF_WORKSPACE must be a directory")
-
-    def validate_credentials(self):
-        if not allows_auth(transport_url(self.base_url)) and any(
-            getattr(self, f"{role}_{key}")
-            for role in ("admin", "player")
-            for key in ("cookie", "username", "password")
-        ):
-            raise ValueError(AUTH_TRANSPORT_ERROR)
 
     @classmethod
     def from_env(cls):

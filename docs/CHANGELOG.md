@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1 — 2027-01-01
+
+- 取消非回环 HTTP 站点的登录限制，启动配置和 `site_connect` 均可使用账号密码或 Cookie。HTTP 缺少传输加密，站点支持 HTTPS 时优先用 HTTPS。
+- 已认证请求限定在指定的协议、主机和端口。HTTPS 不自动降级，匿名访问和各站点会话继续隔离。见[接入说明](uvx-stdio.md)和[验收规格](http-site-login-spec.md)。
+- 102 项本地测试及 12 组 uvx stdio 验收通过。在 GZCTF v1.10.2 的 Docker 私有网络中，通过域名和内网 IP 验证了 HTTP 登录、选手与管理员查询、切站和注销。默认 77 个工具的名称、顺序、输入约束和输出结构与 v0.5.0 一致。
+
 ## 0.5.0 — 2027-01-01
 
 - 新增 `--profile public`、`--profile player` 和默认的 `--profile full`，分别提供 15、37、77 个工具。默认继续使用原有工具名和参数。见[工具发现规格](tool-profiles-spec.md)。
