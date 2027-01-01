@@ -31,3 +31,15 @@ def test_cli_missing_env_file_is_stderr_error(tmp_path):
     )
     assert result.returncode == 2 and not result.stdout
     assert "existing file" in result.stderr
+
+
+def test_invalid_profile_is_rejected_before_startup():
+    result = subprocess.run(
+        [sys.executable, "-m", "gzctf_mcp", "--profile", "invalid"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode == 2 and not result.stdout
+    assert "--profile" in result.stderr and "invalid" in result.stderr

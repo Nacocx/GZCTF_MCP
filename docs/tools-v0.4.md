@@ -1,6 +1,6 @@
 # 工具清单 v0.4
 
-当前 MCP 共 77 个工具。参考[多站点接入](uvx-stdio.md)和[使用说明](gap-remediation-usage.md)。`*` 表示必填。
+v0.4 共 77 个工具，v0.5 默认保留以下名称和参数。参阅 [v0.5 分模式清单和名称对照](tools-v0.5.md)、[多站点接入](uvx-stdio.md)和[使用说明](gap-remediation-usage.md)。`*` 表示必填。
 
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
