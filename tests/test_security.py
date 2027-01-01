@@ -16,35 +16,107 @@ from gzctf_mcp.client import Client, GZCTFError
 from gzctf_mcp.config import Settings
 
 
-async def test_external_http_is_anonymous_only(settings):
+async def test_http_startup_password_and_cookie(tmp_path, monkeypatch):
+    for key in list(os.environ):
+        if key.startswith("GZCTF_"):
+            monkeypatch.delenv(key)
+    monkeypatch.setenv("GZCTF_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("GZCTF_BASE_URL", "http://192.0.2.12:8080")
+    monkeypatch.setenv("GZCTF_ADMIN_COOKIE", "admin-test")
+    monkeypatch.setenv("GZCTF_PLAYER_USERNAME", "player")
+    monkeypatch.setenv("GZCTF_PLAYER_PASSWORD", "fixture-password")
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        assert request.url.host == "192.0.2.12" and request.url.port == 8080
+        assert request.url.scheme == "http"
+        if request.url.path == "/api/account/LogIn":
+            assert json.loads(request.content)["userName"] == "player"
+            return httpx.Response(200, headers={"Set-Cookie": "GZCTF_Token=login; Path=/"})
+        return httpx.Response(200, json={"id": 1})
+
+    async with runtime(Settings.from_env(), handler) as (call, _):
+        await call("check_session", role="player")
+        assert requests[-1].headers["cookie"] == "GZCTF_Token=login"
+        await call("check_session", role="admin")
+        assert requests[-1].headers["cookie"] == "GZCTF_Token=admin-test"
+        await call("list_games", role="public")
+        assert "cookie" not in requests[-1].headers
+        assert sum(r.url.path == "/api/account/LogIn" for r in requests) == 1
+
+
+async def test_http_runtime_login_keeps_anonymous_and_https_sessions_separate(settings):
     calls = []
 
     def handler(request):
         calls.append(request)
-        return httpx.Response(200, json={}, headers={"Set-Cookie": "id=untrusted; Path=/"})
+        if request.url.path == "/api/account/LogIn":
+            assert json.loads(request.content)["password"] == "fixture-password"
+            return httpx.Response(200, headers={"Set-Cookie": "GZCTF_Token=runtime; Path=/"})
+        if request.url.path in {"/api/config", "/api/captcha"}:
+            return httpx.Response(200, json={}, headers={"Set-Cookie": "id=untrusted; Path=/"})
+        return httpx.Response(200, json={"id": 1})
 
-    remote = "http://public.test:8080"
-    for config in (
-        {"admin_cookie": "fixture"},
-        {"player_username": "name", "player_password": "pw"},
-    ):
-        with pytest.raises(ValueError, match="HTTPS"):
-            Settings(base_url=remote, **config)
-    async with runtime(settings, handler) as (call, clients):
-        for options in (
-            {"role": "admin", "cookie": "fixture"},
-            {"username": "name", "password": "pw"},
-        ):
-            with pytest.raises(ToolError, match="HTTPS"):
-                await call("site_connect", base_url=remote, **options)
-        assert not calls and len(clients) == 1
-        assert (await call("connection_info"))["baseUrl"] == settings.base_url
-        await call("site_connect", base_url=remote)
+    remote = "http://ctf.test"
+    async with runtime(settings, handler) as (call, _):
+        await call("site_connect", base_url=remote, name="plain")
         await call("auth_requirements")
         assert len(calls) == 3 and all("cookie" not in r.headers for r in calls)
-        with pytest.raises(ToolError, match="HTTPS"):
+        with pytest.raises(ToolError, match="GZCTF_PLAYER_COOKIE"):
             await call("check_session", role="player")
         assert len(calls) == 3
+        await call("site_connect", base_url=remote, username="player", password="fixture-password")
+        assert calls[-1].headers["cookie"] == "GZCTF_Token=runtime"
+        await call("site_connect", base_url=remote, role="admin", cookie="admin-test")
+        assert calls[-1].headers["cookie"] == "GZCTF_Token=admin-test"
+        await call("list_games")
+        assert calls[-1].headers["cookie"] == "GZCTF_Token=runtime"
+        await call("list_games", role="public")
+        assert "cookie" not in calls[-1].headers
+        assert all(r.url.scheme == "http" for r in calls)
+        await call("site_switch", site="default")
+        await call("list_teams")
+        assert calls[-1].url.scheme == "https"
+        assert calls[-1].headers["cookie"] == "player-session=secret-p"
+        await call("site_switch", site="plain")
+        await call("list_teams")
+        assert calls[-1].url.scheme == "http"
+        assert calls[-1].headers["cookie"] == "GZCTF_Token=runtime"
+
+
+async def test_authenticated_requests_stay_on_origin(harness):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(307, headers={"Location": "http://ctf.test/api/game"})
+
+    _, api = harness(handler)
+    for origin in ["http://ctf.test", "https://other.test", "https://ctf.test:8443"]:
+        with pytest.raises(GZCTFError, match="configured site"):
+            await api.request("player", "GET", origin + "/api/game")
+        with pytest.raises(GZCTFError, match="configured site"):
+            async with api.stream("admin", "GET", origin + "/api/export"):
+                pytest.fail("Cross-site stream opened")
+    assert not requests
+    with pytest.raises(GZCTFError, match="HTTP 307"):
+        await api.request("player", "GET", "/api/game")
+    assert len(requests) == 1 and requests[0].url.scheme == "https"
+
+
+async def test_failed_https_connect_never_retries_over_http(settings):
+    attempted = []
+
+    def handler(request):
+        attempted.append(str(request.url))
+        raise httpx.ConnectError("TLS handshake failed", request=request)
+
+    async with runtime(settings, handler) as (call, _):
+        with pytest.raises(ToolError, match="Site verification failed"):
+            await call("site_connect", base_url="https://new.test", cookie="fixture")
+        assert attempted == ["https://new.test/api/account/Profile"]
+        assert (await call("connection_info"))["baseUrl"] == settings.base_url
 
 
 async def test_local_http_stays_on_loopback(tmp_path):

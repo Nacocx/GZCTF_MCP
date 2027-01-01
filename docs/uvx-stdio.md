@@ -6,13 +6,13 @@
 
 ## 选择工具范围和名称
 
-0.5.0 起可按用途减少 Agent 收到的工具数量。已有客户端无需修改。下表用固定版本演示，去掉 `@0.5.0` 可跟随 PyPI 发布版。
+0.5.0 起可按用途减少 Agent 收到的工具数量。已有客户端无需修改。下表用固定版本演示，去掉 `@0.5.1` 可跟随 PyPI 发布版。
 
 | 用途 | 启动命令 | 工具数 |
 | --- | --- | ---: |
-| 只看比赛、公告、榜单，管理站点与登录状态 | `uvx gzctf-mcp-nax@0.5.0 --profile public` | 15 |
-| 以选手身份参赛、管理队伍，含上述查询 | `uvx gzctf-mcp-nax@0.5.0 --profile player` | 37 |
-| 管理比赛、题目、文件和参赛者，含全部选手功能 | `uvx gzctf-mcp-nax@0.5.0` | 77 |
+| 只看比赛、公告、榜单，管理站点与登录状态 | `uvx gzctf-mcp-nax@0.5.1 --profile public` | 15 |
+| 以选手身份参赛、管理队伍，含上述查询 | `uvx gzctf-mcp-nax@0.5.1 --profile player` | 37 |
+| 管理比赛、题目、文件和参赛者，含全部选手功能 | `uvx gzctf-mcp-nax@0.5.1` | 77 |
 
 默认模式为 `full`。精简模式不注册管理工具，共享工具也不接受 `role="admin"`。`public` 保留选手登录和会话工具，公开查询的 `role="auto"` 优先使用已配置的选手，强制匿名请传 `role="public"`。切站不会切换工具范围。修改启动参数后需重启客户端中的 MCP 进程。
 
@@ -23,7 +23,7 @@
   "mcpServers": {
     "gzctf": {
       "command": "uvx",
-      "args": ["gzctf-mcp-nax@0.5.0", "--profile", "player", "--canonical-names"]
+      "args": ["gzctf-mcp-nax@0.5.1", "--profile", "player", "--canonical-names"]
     }
   }
 }
@@ -61,7 +61,8 @@ Agent 将第一条指令中的地址和用户提供的凭据交给 `site_connect
 }
 ```
 
-- `base_url` 只填协议、主机及可选端口。0.4.1 起，远程登录、Cookie 和已认证请求必须使用 HTTPS。外部 HTTP 站点只能匿名访问。地址中不能嵌入凭据。
+- `base_url` 只填协议、主机及可选端口。地址中不能嵌入凭据。0.5.1 起，HTTP 和 HTTPS 站点都支持账号密码或 Cookie 登录，无需额外开关。HTTP 会明文传输会话 Cookie，建议优先使用 HTTPS。
+- MCP 按指定的协议连接，HTTPS 失败时不会自动切换到 HTTP。即使域名相同，协议或端口不同也要分别登录。
 - `name` 可省略。别名支持中文、字母、数字、点、下划线和连字符，最长 64 字符。已有别名不能用于其他地址。
 - `role` 默认为 `player`。同一站点可分别登录 `player` 和 `admin`。传入新的凭据只替换对应角色，验证失败保留原会话和当前选择。管理员还要通过管理端权限验证。
 - 新地址省略凭据时匿名连接。已有地址省略凭据时恢复会话。若只想匿名查看公开信息，可在 `list_games` 等支持身份选择的工具中指定 `role="public"`。
@@ -97,4 +98,4 @@ uvx --from . gzctf-mcp-nax
 
 0.4.1 起，使用 uvx 或 wheel 时请把 `GZCTF_WSRX_BINARY` 设为官方 wsrx 0.6.2 可执行文件的绝对路径。仅将程序加入 PATH 无法启用代理。源码环境仍可通过 `python scripts/install_wsrx.py` 安装到项目的固定位置。普通直连模式无需配置。
 
-服务启动代理前核对可执行文件的 SHA256。使用自编译版本时，同时配置来自可信构建记录的 `GZCTF_WSRX_SHA256`，填写可执行文件本身的 64 位十六进制摘要。版本检查和连接共用 `~/.gzctf-mcp/wsrx/` 下按摘要保存的私有副本。HTTPS 站点使用 WSS。
+服务启动代理前核对可执行文件的 SHA256。使用自编译版本时，同时配置来自可信构建记录的 `GZCTF_WSRX_SHA256`，填写可执行文件本身的 64 位十六进制摘要。版本检查和连接共用 `~/.gzctf-mcp/wsrx/` 下按摘要保存的私有副本。平台代理在 HTTPS 站点使用 WSS，在 HTTP 站点使用 WS。题目容器本身的服务协议由题目决定。

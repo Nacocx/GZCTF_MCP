@@ -165,7 +165,13 @@ async def test_real_process_reuse_port_and_environment_isolation(
         await asyncio.open_connection("127.0.0.1", first["localPort"])
 
 
-async def test_admin_route_and_maximum(proxy_harness, fake_cli, monkeypatch):
+@pytest.mark.parametrize(
+    ("base_url", "socket_origin"),
+    [("HtTpS://CTF.test:443/", "wss://ctf.test"), ("http://ctf.test:8080", "ws://ctf.test:8080")],
+)
+async def test_admin_route_and_maximum(
+    proxy_harness, fake_cli, monkeypatch, base_url, socket_origin
+):
     invocations = []
     original = asyncio.create_subprocess_exec
 
@@ -175,9 +181,7 @@ async def test_admin_route_and_maximum(proxy_harness, fake_cli, monkeypatch):
         return await original(*args, **kwargs)
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", capture)
-    manager, requests, _ = proxy_harness(
-        binary=fake_cli, maximum=1, base_url="HtTpS://CTF.test:443/"
-    )
+    manager, requests, _ = proxy_harness(binary=fake_cli, maximum=1, base_url=base_url)
     first = await manager.open(1, 2, "admin", 0)
     assert requests[-1].url.path == "/api/proxy/noinst/" + str(UUID(int=2))
     assert requests[-1].headers["cookie"] == "admin=secret"
@@ -186,7 +190,7 @@ async def test_admin_route_and_maximum(proxy_harness, fake_cli, monkeypatch):
     assert Path(connection_args[2]).name == "_wsrx_runner.py"
     assert connection_args[3] == invocations[0][0] != fake_cli
     remote = connection_args[connection_args.index("connect") + 1]
-    assert remote == "wss://ctf.test/api/proxy/noinst/" + str(UUID(int=2))
+    assert remote == socket_origin + "/api/proxy/noinst/" + str(UUID(int=2))
     assert "secret" not in json.dumps(invocations)
     with pytest.raises(GZCTFError, match="MAX_TUNNELS"):
         await manager.open(1, 3, "player", 0)
