@@ -6,7 +6,7 @@ removing it. An uncertain create/upload must be explicitly reconciled, never rep
 
 import hashlib
 import re
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import Field
 
@@ -22,6 +22,7 @@ from .batch_state import (
 )
 from .client import GZCTFError
 from .models import ChallengeManifest, Id, Model
+from .parameters import AdminGameId, DeployPreview, StateName
 from .workflow import challenge_path, deploy
 
 
@@ -185,32 +186,55 @@ async def batch_deploy(api, game_id, plan_file, name, dry_run=True):
 
 
 def register_batch(tool, sites):
-    @tool(destructive=True)
+    @tool("Deploy multiple challenges from a batch plan", destructive=True)
     async def admin_deploy_batch(
-        game_id: Id, plan_file: str, state_name: str, dry_run: bool = True
+        game_id: AdminGameId,
+        plan_file: Annotated[
+            str,
+            Field(
+                description="Workspace JSON plan with 1–100 items. Each needs a unique key and a manifest with a unique title."
+            ),
+        ],
+        state_name: StateName,
+        dry_run: DeployPreview = True,
     ) -> dict[str, Any]:
-        """Preview/run a JSON batch plan. Persist IDs atomically; resume with identical inputs.
-
-        Stops at first failure. Never retries uncertain creates/uploads; inspect remote state
-        then use admin_batch_reconcile. State contains IDs and hashes, never Flag/Cookie.
+        """Preview an organizer plan for multiple challenges in one game. For a single JSON
+        manifest use admin_deploy_manifest_file. Execution records progress and stops at the
+        first failure. Resume with identical inputs and state_name. Inspect
+        `admin_batch_status` before resolving uncertain writes.
         """
         api = sites.active.api
         return await batch_deploy(api, game_id, plan_file, state_name, dry_run)
 
-    @tool(destructive=True)
+    @tool("Reconcile an uncertain batch operation", destructive=True)
     async def admin_batch_reconcile(
-        state_name: str,
-        key: str,
-        challenge_id: Id,
-        uploaded_hashes: list[str],
-        reference_slot: str | None = None,
+        state_name: StateName,
+        key: Annotated[
+            str, Field(description="Exact key of the incomplete item in the local batch ledger.")
+        ],
+        challenge_id: Annotated[
+            Id,
+            Field(
+                description="Verified disabled challenge ID from admin_get_challenge for this item."
+            ),
+        ],
+        uploaded_hashes: Annotated[
+            list[str],
+            Field(
+                description="One confirmed unused lowercase SHA256 in a list. Use [] for creation or to confirm an uncertain upload never happened."
+            ),
+        ],
+        reference_slot: Annotated[
+            str | None,
+            Field(
+                description="Use attachment or flag:<index>. Defaults to the recorded uncertain slot."
+            ),
+        ] = None,
     ) -> dict[str, Any]:
-        """After manual upstream inspection, bind an uncertain batch item to its existing ID.
-
-        uploaded_hashes is [] for creation, or [hash] for one confirmed unused upload.
-        For an uploading slot, [] explicitly confirms that the upload did not happen.
-        reference_slot identifies attachment or flag:<index>; defaults to the uncertain slot.
-        Inspect reference counts and attachment ownership, not just blob existence.
+        """Repair one incomplete batch record after checking the remote challenge, attachment
+        ownership and reference counts. Updates the local ledger without deploying. Review
+        `admin_batch_status` first, then resume with admin_deploy_batch. An adopted ID is
+        excluded from cleanup.
         """
         api = sites.active.api
         path = state_path(api, state_name)
@@ -248,16 +272,31 @@ def register_batch(tool, sites):
             save(path, state)
         return {"reconciled": True, "key": key, "challengeId": challenge_id}
 
-    @tool(read=True)
-    async def admin_batch_status(state_name: str) -> dict[str, Any]:
-        """Read secret-free local deployment ledger."""
+    @tool("Get local deployment progress", read=True)
+    async def admin_batch_status(state_name: StateName) -> dict[str, Any]:
+        """Read an existing deployment ledger for this site and workspace. Returns local item
+        stages, IDs and upload references without contacting GZCTF. Inspect before resuming
+        admin_deploy_batch or using `admin_batch_reconcile`.
+        """
         api = sites.active.api
         path = state_path(api, state_name)
         return load(api, path, state_name)
 
-    @tool(destructive=True)
-    async def admin_cleanup_batch(state_name: str, dry_run: bool = True) -> dict[str, Any]:
-        """Preview/delete only confirmed batch creations. Existing and adopted IDs are skipped."""
+    @tool("Delete confirmed batch creations", destructive=True)
+    async def admin_cleanup_batch(
+        state_name: StateName,
+        dry_run: Annotated[
+            bool,
+            Field(
+                description="True lists proposed and skipped IDs. False verifies remote identity and permanently deletes confirmed creations."
+            ),
+        ] = True,
+    ) -> dict[str, Any]:
+        """Preview cleanup of challenges created by one organizer batch. Check challengeIds and
+        skippedChallengeIds against `admin_batch_status` first. Keep the plan and attachments
+        unchanged. Execution skips existing or adopted IDs. Inspect `admin_files` separately
+        for leftover assets.
+        """
         api = sites.active.api
         path = state_path(api, state_name)
         with locked(path):

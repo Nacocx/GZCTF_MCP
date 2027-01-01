@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 from . import __version__
+from .catalog import PROFILES
 
 
 def main():
@@ -12,6 +13,17 @@ def main():
     parser.add_argument("--version", action="version", version=f"gzctf-mcp-nax {__version__}")
     parser.add_argument(
         "--transport", choices=["stdio"], default="stdio", help="MCP transport (default: stdio)"
+    )
+    parser.add_argument(
+        "--profile",
+        choices=PROFILES,
+        default="full",
+        help="Register all tools (default), player tools or public browsing and sign-in only",
+    )
+    parser.add_argument(
+        "--canonical-names",
+        action="store_true",
+        help="List verb-first tool names while accepting calls by their original names",
     )
     parser.add_argument(
         "--env-file",
@@ -26,4 +38,6 @@ def main():
     # Help/version do not load the server or read credentials.
     from .server import create_server
 
-    create_server().run(transport=args.transport)
+    create_server(profile=args.profile, canonical_names=args.canonical_names).run(
+        transport=args.transport
+    )

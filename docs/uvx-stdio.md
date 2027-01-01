@@ -4,6 +4,33 @@
 
 运行时切站需要 0.4.0 或更高版本。通过 `connection_info` 查看当前进程的 `mcpVersion`。旧进程升级时需要重新启动一次。更新后在同一进程内切换站点、补充身份、更新过期凭据均可直接完成。
 
+## 选择工具范围和名称
+
+0.5.0 起可按用途减少 Agent 收到的工具数量。已有客户端无需修改。下表用固定版本演示，去掉 `@0.5.0` 可跟随 PyPI 发布版。
+
+| 用途 | 启动命令 | 工具数 |
+| --- | --- | ---: |
+| 只看比赛、公告、榜单，管理站点与登录状态 | `uvx gzctf-mcp-nax@0.5.0 --profile public` | 15 |
+| 以选手身份参赛、管理队伍，含上述查询 | `uvx gzctf-mcp-nax@0.5.0 --profile player` | 37 |
+| 管理比赛、题目、文件和参赛者，含全部选手功能 | `uvx gzctf-mcp-nax@0.5.0` | 77 |
+
+默认模式为 `full`。精简模式不注册管理工具，共享工具也不接受 `role="admin"`。`public` 保留选手登录和会话工具，公开查询的 `role="auto"` 优先使用已配置的选手，强制匿名请传 `role="public"`。切站不会切换工具范围。修改启动参数后需重启客户端中的 MCP 进程。
+
+新接入的 Agent 可加 `--canonical-names` 使用动词开头的工具名。以下配置只加载选手所需的 37 个工具。
+
+```json
+{
+  "mcpServers": {
+    "gzctf": {
+      "command": "uvx",
+      "args": ["gzctf-mcp-nax@0.5.0", "--profile", "player", "--canonical-names"]
+    }
+  }
+}
+```
+
+开启后，`tools/list` 只展示一套名字。下文中的 `site_connect`、`site_switch`、`connection_info` 分别显示为 `connect_site`、`switch_site`、`get_connection_info`。同一进程仍接受范围内的旧名调用。固定工具白名单的客户端可沿用默认名称。用 `connection_info` 返回的 `toolProfile` 和 `canonicalNames` 核对配置。见[全部工具和新旧名称对照](tools-v0.5.md)。
+
 ## 直接告诉 Agent
 
 > 连接 https://ctf.example.org，命名为「校赛」，使用选手身份，检查我加入的队伍。

@@ -33,48 +33,95 @@ class Model(BaseModel):
 
 
 class ChallengeCreate(Model):
-    title: str = Field(min_length=1)
-    category: Category = "Misc"
-    type: ChallengeType = "StaticAttachment"
+    title: str = Field(
+        min_length=1, description="Challenge name, also checked when resuming a deployment."
+    )
+    category: Category = Field(default="Misc", description="Category shown to participants.")
+    type: ChallengeType = Field(
+        default="StaticAttachment",
+        description="Fixed delivery and answer model chosen at creation.",
+    )
 
 
 class ChallengeUpdate(Model):
-    title: str | None = Field(default=None, min_length=1)
-    content: str | None = None
+    title: str | None = Field(
+        default=None,
+        min_length=1,
+        description="New display name. In a manifest it must match challenge.title.",
+    )
+    content: str | None = Field(default=None, description="Participant-facing problem statement.")
     flag_template: str | None = Field(
         default=None,
         max_length=120,
-        description="Dynamic-container flag template; server validates its placeholder rules.",
+        description="DynamicContainer answer template. The site validates its placeholders.",
     )
-    category: Category | None = None
-    hints: list[str] | None = None
-    is_enabled: bool | None = None
-    file_name: str | None = None
+    category: Category | None = Field(default=None, description="Category for the challenge list.")
+    hints: list[str] | None = Field(
+        default=None, description="Replacement list of hints shown to participants."
+    )
+    is_enabled: bool | None = Field(
+        default=None,
+        description="Publish or disable an existing challenge. In a manifest use publish.",
+    )
+    file_name: str | None = Field(
+        default=None, description="Download filename, required to publish a DynamicAttachment."
+    )
     deadline_utc: datetime | None = Field(
         default=None,
-        description="Timezone-aware ISO deadline. Omit to preserve; use clearDeadline to remove.",
+        description="Submission cutoff with time zone. Omit to preserve or use clearDeadline to remove.",
     )
     clear_deadline: bool = Field(
         default=False, description="Remove deadline using the upstream epoch sentinel."
     )
-    submission_limit: int | None = Field(default=None, ge=0, le=10000)
-    container_image: str | None = None
+    submission_limit: int | None = Field(
+        default=None,
+        ge=0,
+        le=10000,
+        description="Answer attempts allowed per team. Zero removes the limit.",
+    )
+    container_image: str | None = Field(
+        default=None, description="Image reference required to publish a container challenge."
+    )
     memory_limit: int | None = Field(
         default=None, ge=32, le=1048576, description="Memory limit in MB."
     )
     cpu_count: int | None = Field(
-        default=None, ge=1, le=1024, description="CPU limit in 0.1 CPU units: 10 = 1 CPU."
+        default=None,
+        ge=1,
+        le=1024,
+        description="CPU limit in tenths of a core. Use 10 for one core.",
     )
     storage_limit: int | None = Field(
         default=None, ge=0, le=1048576, description="Storage limit in MB."
     )
-    expose_port: int | None = Field(default=None, ge=1, le=65535)
-    network_mode: Literal["Open", "Isolated", "Custom"] | None = None
-    enable_traffic_capture: bool | None = None
-    disable_blood_bonus: bool | None = None
-    original_score: int | None = Field(default=None, ge=0)
-    min_score_rate: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
-    difficulty: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    expose_port: int | None = Field(
+        default=None, ge=1, le=65535, description="Service port inside the container."
+    )
+    network_mode: Literal["Open", "Isolated", "Custom"] | None = Field(
+        default=None, description="Container network policy on supported sites."
+    )
+    enable_traffic_capture: bool | None = Field(
+        default=None, description="Request traffic recording for a container challenge."
+    )
+    disable_blood_bonus: bool | None = Field(
+        default=None, description="Exclude this challenge from first-solve bonuses."
+    )
+    original_score: int | None = Field(
+        default=None, ge=0, description="Initial point value before score decay."
+    )
+    min_score_rate: float | None = Field(
+        default=None,
+        ge=0,
+        le=1,
+        allow_inf_nan=False,
+        description="Fraction of originalScore used as the scoring floor.",
+    )
+    difficulty: float | None = Field(
+        default=None,
+        gt=0,
+        allow_inf_nan=False,
+        description="Positive coefficient for the dynamic scoring curve.",
+    )
 
     @model_validator(mode="after")
     def check_deadline(self):
@@ -101,12 +148,17 @@ class ChallengeUpdate(Model):
 
 
 class Attachment(Model):
-    attachment_type: Literal["None", "Local", "Remote"] = "None"
+    attachment_type: Literal["None", "Local", "Remote"] = Field(
+        default="None",
+        description="None for no attachment, Local for an upload or Remote for a link.",
+    )
     file_hash: str | None = Field(
         default=None,
-        description="SHA256; new bindings consume one unused upload from this MCP session. Prefer attachmentPath in deployments.",
+        description="Lowercase SHA256 from admin_upload_file. Each new Local binding consumes one session upload.",
     )
-    remote_url: str | None = None
+    remote_url: str | None = Field(
+        default=None, description="HTTP(S) link without credentials, required for Remote."
+    )
 
     @model_validator(mode="after")
     def check_attachment(self):
@@ -127,8 +179,13 @@ class Attachment(Model):
 
 
 class Flag(Attachment):
-    attachment_path: str | None = None
-    flag: str = Field(min_length=1, max_length=127)
+    attachment_path: str | None = Field(
+        default=None,
+        description="Workspace file for a Local flag in a deployment manifest. Omit fileHash.",
+    )
+    flag: str = Field(
+        min_length=1, max_length=127, description="Exact answer for this record. Keep it private."
+    )
 
     @model_validator(mode="after")
     def check_path(self):
@@ -141,12 +198,25 @@ class Flag(Attachment):
 
 
 class ChallengeManifest(Model):
-    challenge: ChallengeCreate
-    configuration: ChallengeUpdate = Field(default_factory=ChallengeUpdate)
-    flags: list[Flag] = Field(default_factory=list)
-    attachment_path: str | None = None
-    attachment: Attachment | None = None
-    publish: bool = False
+    challenge: ChallengeCreate = Field(description="Draft title, category and fixed type.")
+    configuration: ChallengeUpdate = Field(
+        default_factory=ChallengeUpdate,
+        description="Fields to apply to the draft before publication. Omit isEnabled.",
+    )
+    flags: list[Flag] = Field(
+        default_factory=list,
+        description="Unique answer records. DynamicContainer uses flagTemplate instead.",
+    )
+    attachment_path: str | None = Field(
+        default=None, description="Upload a shared workspace file. Omit attachment."
+    )
+    attachment: Attachment | None = Field(
+        default=None,
+        description="Shared link or uploaded asset. DynamicAttachment uses per-flag files.",
+    )
+    publish: bool = Field(
+        default=False, description="Enable only after configuration and attachments succeed."
+    )
 
     @model_validator(mode="after")
     def validate_workflow(self):
@@ -186,25 +256,42 @@ class ChallengeManifest(Model):
 
 
 class GameCreate(Model):
-    title: str = Field(min_length=1)
-    start: datetime
-    end: datetime
-    hidden: bool = True
-    summary: str = ""
-    content: str = ""
-    accept_without_review: bool = False
-    practice_mode: bool = True
-    team_member_count_limit: int = Field(default=0, ge=0)
-    container_count_limit: int = Field(default=3, ge=0)
-    invite_code: str | None = Field(default=None, max_length=32)
-    writeup_required: bool = False
-    writeup_deadline: datetime | None = None
-    writeup_note: str = ""
+    title: str = Field(min_length=1, description="Name displayed for the game.")
+    start: datetime = Field(description="Start timestamp including the time zone.")
+    end: datetime = Field(description="Time-zone-aware end timestamp, later than start.")
+    hidden: bool = Field(default=True, description="Hide the game from public listings.")
+    summary: str = Field(default="", description="Short description for the game listing.")
+    content: str = Field(default="", description="Full game description and rules.")
+    accept_without_review: bool = Field(
+        default=False,
+        description="Allow registration without organizer approval, subject to division rules.",
+    )
+    practice_mode: bool = Field(
+        default=True, description="Keep the game accessible for practice after it ends."
+    )
+    team_member_count_limit: int = Field(
+        default=0, ge=0, description="Maximum members per team. Zero allows any team size."
+    )
+    container_count_limit: int = Field(
+        default=3, ge=0, description="Maximum concurrent containers per team."
+    )
+    invite_code: str | None = Field(
+        default=None, max_length=32, description="Optional game registration code."
+    )
+    writeup_required: bool = Field(
+        default=False,
+        description="Require participants to submit a writeup and set writeupDeadline.",
+    )
+    writeup_deadline: datetime | None = Field(
+        default=None,
+        description="Writeup cutoff with time zone. Required when writeupRequired is true.",
+    )
+    writeup_note: str = Field(default="", description="Submission instructions for participants.")
     blood_bonus: int = Field(
         default=(50 << 20) | (30 << 10) | 10,
         ge=0,
         le=(1 << 30) - 1,
-        description="Packed per-mille bonuses: (first << 20) | (second << 10) | third; 50 = 5%.",
+        description="Pack per-mille bonuses as (first << 20) | (second << 10) | third. Use 50 for 5%.",
     )
 
     @model_validator(mode="after")
@@ -223,32 +310,67 @@ class GameCreate(Model):
 
 
 class BloodBonus(Model):
-    """Bonus in per mille: 50 means 5%, matching the official packed integer."""
+    """Early-solve bonuses in parts per thousand. Use 50 for 5%."""
 
-    first: int = Field(default=50, ge=0, le=1000)
-    second: int = Field(default=30, ge=0, le=1000)
-    third: int = Field(default=10, ge=0, le=1000)
+    first: int = Field(
+        default=50, ge=0, le=1000, description="First solve bonus in parts per thousand."
+    )
+    second: int = Field(
+        default=30, ge=0, le=1000, description="Second solve bonus in parts per thousand."
+    )
+    third: int = Field(
+        default=10, ge=0, le=1000, description="Third solve bonus in parts per thousand."
+    )
 
     def packed(self):
         return (self.first << 20) | (self.second << 10) | self.third
 
 
 class GamePatch(Model):
-    title: str | None = Field(default=None, min_length=1)
-    start: datetime | None = None
-    end: datetime | None = None
-    hidden: bool | None = None
-    summary: str | None = None
-    content: str | None = None
-    accept_without_review: bool | None = None
-    practice_mode: bool | None = None
-    team_member_count_limit: int | None = Field(default=None, ge=0)
-    container_count_limit: int | None = Field(default=None, ge=0)
-    invite_code: str | None = Field(default=None, max_length=32)
-    writeup_required: bool | None = None
-    writeup_deadline: datetime | None = None
-    writeup_note: str | None = None
-    blood_bonus: BloodBonus | None = None
+    title: str | None = Field(
+        default=None, min_length=1, description="Name displayed for the game."
+    )
+    start: datetime | None = Field(
+        default=None, description="Start timestamp including the time zone."
+    )
+    end: datetime | None = Field(
+        default=None, description="Time-zone-aware end timestamp, later than start."
+    )
+    hidden: bool | None = Field(default=None, description="Hide the game from public listings.")
+    summary: str | None = Field(default=None, description="Short description for the game listing.")
+    content: str | None = Field(default=None, description="Full game description and rules.")
+    accept_without_review: bool | None = Field(
+        default=None,
+        description="Allow registration without organizer approval, subject to division rules.",
+    )
+    practice_mode: bool | None = Field(
+        default=None, description="Keep the game accessible for practice after it ends."
+    )
+    team_member_count_limit: int | None = Field(
+        default=None, ge=0, description="Maximum members per team. Zero allows any team size."
+    )
+    container_count_limit: int | None = Field(
+        default=None, ge=0, description="Maximum concurrent containers per team."
+    )
+    invite_code: str | None = Field(
+        default=None,
+        max_length=32,
+        description="Set the game registration code, pass null to clear it or omit to preserve.",
+    )
+    writeup_required: bool | None = Field(
+        default=None,
+        description="Require participants to submit a writeup and set writeupDeadline.",
+    )
+    writeup_deadline: datetime | None = Field(
+        default=None,
+        description="Writeup cutoff with time zone. Required when writeupRequired is true.",
+    )
+    writeup_note: str | None = Field(
+        default=None, description="Submission instructions for participants."
+    )
+    blood_bonus: BloodBonus | None = Field(
+        default=None, description="Replace all three early-solve bonuses using per-mille values."
+    )
 
     @model_validator(mode="after")
     def check_patch(self):
@@ -299,8 +421,13 @@ def permission_mask(names):
 
 
 class DivisionChallenge(Model):
-    challenge_id: Id
-    permissions: list[Permission] = Field(default_factory=lambda: ["All"])
+    challenge_id: Id = Field(
+        description="Unique challenge ID from admin_list_challenges in this game."
+    )
+    permissions: list[Permission] = Field(
+        default_factory=lambda: ["All"],
+        description="Override permissions for this challenge. An empty list denies all.",
+    )
 
     def payload(self):
         return {"challengeId": self.challenge_id, "permissions": permission_mask(self.permissions)}
@@ -308,10 +435,24 @@ class DivisionChallenge(Model):
 
 class DivisionConfig(Model):
     # Required on updates too: upstream's omitted-name default is an empty string.
-    name: str = Field(min_length=1, max_length=31)
-    invite_code: str | None = Field(default=None, max_length=32)
-    default_permissions: list[Permission] | None = None
-    challenge_configs: list[DivisionChallenge] | None = None
+    name: str = Field(
+        min_length=1,
+        max_length=31,
+        description="Division name, required even when preserving it on update.",
+    )
+    invite_code: str | None = Field(
+        default=None,
+        max_length=32,
+        description="Empty string clears the invitation code. Omit or pass null to keep it.",
+    )
+    default_permissions: list[Permission] | None = Field(
+        default=None,
+        description="Combine the listed permissions. All includes review. An empty list denies all.",
+    )
+    challenge_configs: list[DivisionChallenge] | None = Field(
+        default=None,
+        description="Replace every challenge override. Omit to preserve or pass [] to clear.",
+    )
 
     @model_validator(mode="after")
     def unique_challenges(self):
@@ -331,5 +472,13 @@ class DivisionConfig(Model):
 
 
 class TeamConfig(Model):
-    name: str = Field(min_length=1, max_length=20)
-    bio: str | None = Field(default=None, max_length=72)
+    name: str = Field(
+        min_length=1,
+        max_length=20,
+        description="Team display name, required for creation and edits.",
+    )
+    bio: str | None = Field(
+        default=None,
+        max_length=72,
+        description="Team description. Omit to retain the current bio when editing.",
+    )
